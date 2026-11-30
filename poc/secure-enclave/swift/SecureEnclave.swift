@@ -261,6 +261,59 @@ public func credSERequiresPresence(
     }
 }
 
+/// Diagnostic only: describes the access list of a generic password item in
+/// the file-based keychain. Uses the deprecated SecAccess APIs to read the
+/// list; cred itself must not depend on them.
+@_cdecl("cred_kc_describe_access")
+public func credKCDescribeAccess(
+    _ service: UnsafePointer<CChar>, _ account: UnsafePointer<CChar>,
+    _ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: String(cString: service),
+        kSecAttrAccount as String: String(cString: account),
+        kSecReturnRef as String: true,
+        kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var ref: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &ref)
+    guard status == errSecSuccess, let item = ref else {
+        out.pointee = strdup("SecItemCopyMatching: \(status)")
+        return 1
+    }
+    var access: SecAccess?
+    let s1 = SecKeychainItemCopyAccess(item as! SecKeychainItem, &access)
+    guard s1 == errSecSuccess, let access else {
+        out.pointee = strdup("SecKeychainItemCopyAccess: \(s1)")
+        return 1
+    }
+    var list: CFArray?
+    SecAccessCopyACLList(access, &list)
+    var lines: [String] = []
+    for case let acl as SecACL in (list as? [Any]) ?? [] {
+        var apps: CFArray?
+        var desc: CFString?
+        var prompt = SecKeychainPromptSelector()
+        SecACLCopyContents(acl, &apps, &desc, &prompt)
+        let auths = (SecACLCopyAuthorizations(acl) as? [String]) ?? []
+        var appNames: [String] = []
+        if let apps = apps as? [SecTrustedApplication] {
+            for app in apps {
+                var data: CFData?
+                SecTrustedApplicationCopyData(app, &data)
+                let path = (data as Data?).flatMap { String(data: $0, encoding: .utf8) }?
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\0")) ?? "?"
+                appNames.append(path)
+            }
+        }
+        let appsText = apps == nil ? "any application" : "[\(appNames.joined(separator: ", "))]"
+        lines.append("authorizations=\(auths.joined(separator: ",")) apps=\(appsText) description=\(desc as String? ?? "")")
+    }
+    out.pointee = strdup(lines.joined(separator: "\n"))
+    return 0
+}
+
 /// Reports the default and the maximum Touch ID reuse duration, in seconds.
 @_cdecl("cred_se_reuse_durations")
 public func credSEReuseDurations(_ defaultOut: UnsafeMutablePointer<Double>, _ maxOut: UnsafeMutablePointer<Double>) {

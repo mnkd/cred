@@ -6,6 +6,7 @@
 //	cred-se-poc init-native        create the key and store it through the Security framework
 //	cred-se-poc put <name>         encrypt a random dummy value and store it
 //	cred-se-poc get <name>         decrypt with user presence and print the value
+//	cred-se-poc acl                describe the key item's access list (diagnostic, deprecated API)
 //	cred-se-poc pubcheck           compare the public key derived from the blob (no prompt)
 //	cred-se-poc selftest           tamper and context tests with one authentication
 //	cred-se-poc run <name>... -- <command> [args]
@@ -246,6 +247,11 @@ func main() {
 		os.Exit(1)
 	}
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "acl":
+		var text string
+		if text, err = kcDescribeAccess(service, nativeKeyAccount); err == nil {
+			fmt.Fprintln(os.Stderr, text)
+		}
 	case len(os.Args) == 2 && os.Args[1] == "pubcheck":
 		err = cmdPubcheck()
 	case len(os.Args) == 2 && os.Args[1] == "selftest":
