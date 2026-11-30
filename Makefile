@@ -3,8 +3,8 @@ BINARY := cred
 GOVULNCHECK_VERSION := v1.9.0
 GOVULNCHECK         := go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
-# Swift bridge for the Secure Enclave (ADR-009), built as one static library
-# that holds both architectures, so either GOARCH links the same file.
+# Swift bridge for the Secure Enclave (ADR-009), built as a static library for
+# arm64 only: cred supports Apple silicon Macs, not Intel Macs.
 SWIFT_SRC  := internal/enclave/swift/bridge.swift
 SWIFT_DIR  := build/swift
 SWIFT_LIB  := $(SWIFT_DIR)/libcredenclave.a
@@ -28,14 +28,11 @@ swift: $(SWIFT_LIB)
 
 $(SWIFT_LIB): $(SWIFT_SRC)
 	mkdir -p $(SWIFT_DIR)
-	for arch in arm64 x86_64; do \
-		swiftc -parse-as-library -c -O -module-name CredEnclave \
-			-target $$arch-apple-macos$(MACOS_MIN) \
-			-o $(SWIFT_DIR)/bridge-$$arch.o $(SWIFT_SRC) || exit 1; \
-		rm -f $(SWIFT_DIR)/libcredenclave-$$arch.a; \
-		ar rcs $(SWIFT_DIR)/libcredenclave-$$arch.a $(SWIFT_DIR)/bridge-$$arch.o || exit 1; \
-	done
-	lipo -create -output $@ $(SWIFT_DIR)/libcredenclave-arm64.a $(SWIFT_DIR)/libcredenclave-x86_64.a
+	swiftc -parse-as-library -c -O -module-name CredEnclave \
+		-target arm64-apple-macos$(MACOS_MIN) \
+		-o $(SWIFT_DIR)/bridge.o $(SWIFT_SRC)
+	rm -f $@
+	ar rcs $@ $(SWIFT_DIR)/bridge.o
 
 build: tidy swift
 	go build -o $(BINARY) .

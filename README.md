@@ -15,6 +15,8 @@ Inspired by the credential management architecture of GitHub CLI (`gh`).
 
 ## Installation
 
+cred requires a Mac with Apple silicon running macOS 13 or later. Intel Macs are not supported.
+
 ### Homebrew
 
 ```bash
@@ -292,7 +294,7 @@ Claude Code (an entry under `mcpServers` in `.mcp.json` or `~/.claude.json`):
 ```
 
 - Write `command` as an absolute path. Find it with `which cred`
-  - `/opt/homebrew/bin` is the Homebrew prefix on Apple Silicon
+  - `/opt/homebrew/bin` is the Homebrew prefix on Apple silicon
 - Desktop apps start MCP servers with a minimal `PATH`
   - `cred run` looks up the command in its own `PATH`, so use an absolute path for the command too
   - `npx` starts with `#!/usr/bin/env node`, so the examples set `PATH` in `env` to let it find `node`

@@ -1,7 +1,7 @@
 version: 2
 
-# The Swift bridge for the Secure Enclave is one static library that holds
-# both architectures (see `make swift`).
+# The Swift bridge for the Secure Enclave is a static library for arm64 only
+# (see `make swift`). cred supports Apple silicon Macs, not Intel Macs.
 before:
   hooks:
     - make swift
@@ -15,7 +15,6 @@ builds:
     goos:
       - darwin
     goarch:
-      - amd64
       - arm64
     ldflags:
       - -s -w -X github.com/mnkd/cred/cmd.version={{.Version}}
