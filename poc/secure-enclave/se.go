@@ -10,6 +10,13 @@ int32_t cred_se_available(void);
 int32_t cred_se_create_key(uint8_t **outBlob, long *outBlobLen, uint8_t **outPub, long *outPubLen, char **errOut);
 int32_t cred_se_ecdh(const uint8_t *blob, long blobLen, const uint8_t *peer, long peerLen, const char *reason,
                      uint8_t **outSecret, long *outSecretLen, char **errOut);
+int32_t cred_se_auth_open(const char *reason, char **errOut);
+void cred_se_auth_close(int32_t handle);
+int32_t cred_se_ecdh_ctx(int32_t handle, const uint8_t *blob, long blobLen, const uint8_t *peer, long peerLen,
+                         uint8_t **outSecret, long *outSecretLen, char **errOut);
+int32_t cred_se_public_key(const uint8_t *blob, long blobLen, uint8_t **out, long *outLen, char **errOut);
+int32_t cred_se_requires_presence(const uint8_t *blob, long blobLen, char **errOut);
+void cred_se_reuse_durations(double *defaultOut, double *maxOut);
 int32_t cred_kc_set(const char *service, const char *account, const uint8_t *data, long dataLen, char **errOut);
 int32_t cred_kc_delete(const char *service, const char *account);
 int32_t cred_kc_get(const char *service, const char *account, uint8_t **out, long *outLen, char **errOut);
@@ -93,4 +100,62 @@ func kcDelete(service, account string) int {
 	defer C.free(unsafe.Pointer(cs))
 	defer C.free(unsafe.Pointer(ca))
 	return int(C.cred_kc_delete(cs, ca))
+}
+
+// authOpen authenticates the user once and returns a context handle.
+func authOpen(reason string) (int32, error) {
+	cr := C.CString(reason)
+	defer C.free(unsafe.Pointer(cr))
+	var e *C.char
+	h := C.cred_se_auth_open(cr, &e)
+	if h < 0 {
+		return 0, takeError(e)
+	}
+	return int32(h), nil
+}
+
+func authClose(h int32) { C.cred_se_auth_close(C.int32_t(h)) }
+
+func seECDHCtx(h int32, blob, peer []byte) ([]byte, error) {
+	if len(blob) == 0 || len(peer) == 0 {
+		return nil, errors.New("empty key or peer")
+	}
+	var s *C.uint8_t
+	var sl C.long
+	var e *C.char
+	rc := C.cred_se_ecdh_ctx(C.int32_t(h),
+		(*C.uint8_t)(unsafe.Pointer(&blob[0])), C.long(len(blob)),
+		(*C.uint8_t)(unsafe.Pointer(&peer[0])), C.long(len(peer)),
+		&s, &sl, &e)
+	if rc != 0 {
+		return nil, takeError(e)
+	}
+	return takeBytes(s, sl), nil
+}
+
+func sePublicKey(blob []byte) ([]byte, error) {
+	var p *C.uint8_t
+	var n C.long
+	var e *C.char
+	if C.cred_se_public_key((*C.uint8_t)(unsafe.Pointer(&blob[0])), C.long(len(blob)), &p, &n, &e) != 0 {
+		return nil, takeError(e)
+	}
+	return takeBytes(p, n), nil
+}
+
+func reuseDurations() (def, max float64) {
+	var d, m C.double
+	C.cred_se_reuse_durations(&d, &m)
+	return float64(d), float64(m)
+}
+
+// seRequiresPresence reports whether the key refuses to work without
+// authentication. A key that works silently is not one cred created.
+func seRequiresPresence(blob []byte) bool {
+	var e *C.char
+	rc := C.cred_se_requires_presence((*C.uint8_t)(unsafe.Pointer(&blob[0])), C.long(len(blob)), &e)
+	if e != nil {
+		C.cred_se_free(unsafe.Pointer(e))
+	}
+	return rc == 1
 }

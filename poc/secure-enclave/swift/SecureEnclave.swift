@@ -120,6 +120,154 @@ public func credKCGet(
     return 0
 }
 
+// Authentication contexts opened by cred_se_auth_open. A context stays in the
+// table after it is invalidated, so a later use can be checked to fail.
+nonisolated(unsafe) private var contexts: [Int32: LAContext] = [:]
+nonisolated(unsafe) private var nextContextID: Int32 = 1
+
+/// Authenticates the user once for a request and returns a handle to the
+/// context, or -1. Key operations that pass the handle do not ask again until
+/// the context is invalidated with cred_se_auth_close.
+@_cdecl("cred_se_auth_open")
+public func credSEAuthOpen(
+    _ reason: UnsafePointer<CChar>,
+    _ errOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    let context = LAContext()
+    let text = String(cString: reason)
+    context.localizedReason = text
+    let done = DispatchSemaphore(value: 0)
+    var failure: Error?
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: text) { ok, error in
+        if !ok { failure = error ?? NSError(domain: "cred", code: 1) }
+        done.signal()
+    }
+    done.wait()
+    if let failure {
+        setError("authenticate: \(failure)", errOut)
+        return -1
+    }
+    let id = nextContextID
+    nextContextID += 1
+    contexts[id] = context
+    return id
+}
+
+@_cdecl("cred_se_auth_close")
+public func credSEAuthClose(_ handle: Int32) {
+    contexts[handle]?.invalidate()
+}
+
+/// Runs ECDH with an authenticated context from cred_se_auth_open.
+@_cdecl("cred_se_ecdh_ctx")
+public func credSEECDHCtx(
+    _ handle: Int32,
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ peer: UnsafePointer<UInt8>, _ peerLen: Int,
+    _ outSecret: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
+    _ outSecretLen: UnsafeMutablePointer<Int>,
+    _ errOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    guard let context = contexts[handle] else {
+        setError("unknown context", errOut)
+        return 1
+    }
+    // Fail instead of showing a new prompt when the context cannot be used.
+    context.interactionNotAllowed = true
+    do {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+            dataRepresentation: Data(bytes: blob, count: blobLen),
+            authenticationContext: context
+        )
+        let peerKey = try P256.KeyAgreement.PublicKey(x963Representation: Data(bytes: peer, count: peerLen))
+        let shared = try key.sharedSecretFromKeyAgreement(with: peerKey)
+        copyOut(shared.withUnsafeBytes { Data($0) }, outSecret, outSecretLen)
+        return 0
+    } catch {
+        setError("ecdh: \(error)", errOut)
+        return 1
+    }
+}
+
+/// Returns the public key (X9.63) of a key blob, without using the private key.
+@_cdecl("cred_se_public_key")
+public func credSEPublicKey(
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ out: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
+    _ outLen: UnsafeMutablePointer<Int>,
+    _ errOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    do {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(bytes: blob, count: blobLen))
+        copyOut(key.publicKey.x963Representation, out, outLen)
+        return 0
+    } catch {
+        setError("public key: \(error)", errOut)
+        return 1
+    }
+}
+
+/// Creates a Secure Enclave key that does NOT need user presence. Only the
+/// second program uses it, to play an attacker that replaces cred's key.
+@_cdecl("cred_se_create_key_without_presence")
+public func credSECreateKeyWithoutPresence(
+    _ outBlob: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
+    _ outBlobLen: UnsafeMutablePointer<Int>,
+    _ outPub: UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>,
+    _ outPubLen: UnsafeMutablePointer<Int>,
+    _ errOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    var cfErr: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(
+        nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage], &cfErr
+    ) else {
+        setError("SecAccessControlCreateWithFlags: \(String(describing: cfErr?.takeRetainedValue()))", errOut)
+        return 1
+    }
+    do {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
+        copyOut(key.dataRepresentation, outBlob, outBlobLen)
+        copyOut(key.publicKey.x963Representation, outPub, outPubLen)
+        return 0
+    } catch {
+        setError("create key: \(error)", errOut)
+        return 1
+    }
+}
+
+/// Checks that a key cannot be used without authentication: runs ECDH with a
+/// fresh context that may not show a prompt. Returns 1 if the key refused
+/// (it needs user presence), 0 if it worked without any authentication, and
+/// -1 on another error.
+@_cdecl("cred_se_requires_presence")
+public func credSERequiresPresence(
+    _ blob: UnsafePointer<UInt8>, _ blobLen: Int,
+    _ errOut: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+) -> Int32 {
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    defer { context.invalidate() }
+    do {
+        let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(
+            dataRepresentation: Data(bytes: blob, count: blobLen),
+            authenticationContext: context
+        )
+        let peer = P256.KeyAgreement.PrivateKey().publicKey
+        _ = try key.sharedSecretFromKeyAgreement(with: peer)
+        return 0
+    } catch {
+        setError("\(error)", errOut)
+        return 1
+    }
+}
+
+/// Reports the default and the maximum Touch ID reuse duration, in seconds.
+@_cdecl("cred_se_reuse_durations")
+public func credSEReuseDurations(_ defaultOut: UnsafeMutablePointer<Double>, _ maxOut: UnsafeMutablePointer<Double>) {
+    defaultOut.pointee = LAContext().touchIDAuthenticationAllowableReuseDuration
+    maxOut.pointee = LATouchIDAuthenticationMaximumAllowableReuseDuration
+}
+
 /// Runs ECDH between the Secure Enclave key and a peer public key (X9.63).
 /// A new LAContext is created for this call and invalidated afterwards, so the
 /// authentication is not reused by a later call.
