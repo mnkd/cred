@@ -16,6 +16,7 @@ int32_t cred_se_ecdh_ctx(int32_t handle, const uint8_t *blob, long blobLen, cons
                          uint8_t **outSecret, long *outSecretLen, char **errOut);
 int32_t cred_se_public_key(const uint8_t *blob, long blobLen, uint8_t **out, long *outLen, char **errOut);
 int32_t cred_se_requires_presence(const uint8_t *blob, long blobLen, char **errOut);
+int32_t cred_kc_describe_access(const char *service, const char *account, char **out);
 void cred_se_reuse_durations(double *defaultOut, double *maxOut);
 int32_t cred_kc_set(const char *service, const char *account, const uint8_t *data, long dataLen, char **errOut);
 int32_t cred_kc_delete(const char *service, const char *account);
@@ -158,4 +159,19 @@ func seRequiresPresence(blob []byte) bool {
 		C.cred_se_free(unsafe.Pointer(e))
 	}
 	return rc == 1
+}
+
+// kcDescribeAccess is diagnostic only: it describes the item's access list.
+func kcDescribeAccess(service, account string) (string, error) {
+	cs, ca := C.CString(service), C.CString(account)
+	defer C.free(unsafe.Pointer(cs))
+	defer C.free(unsafe.Pointer(ca))
+	var o *C.char
+	rc := C.cred_kc_describe_access(cs, ca, &o)
+	text := C.GoString(o)
+	C.cred_se_free(unsafe.Pointer(o))
+	if rc != 0 {
+		return "", errors.New(text)
+	}
+	return text, nil
 }

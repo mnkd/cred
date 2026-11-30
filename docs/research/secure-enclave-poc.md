@@ -29,12 +29,13 @@ Results of the tests defined in plan 025. The PoC code is in `poc/secure-enclave
 | AU-06 | Passed. On cancel, the command ended with an error and printed no value | Signed build |
 | AU-07 | The prompt offers "Use Password…", so the login password works instead of Touch ID | Screenshot |
 | RT-01 | Passed. The values did not appear in the command line of the started processes | `run` |
-| RT-02 | Values injected with `cred run` are readable with `ps eww -p <pid>` by another process of the same user when the command is a Homebrew `node` or Homebrew `python3` (both ad-hoc signed). They were not readable for `/usr/bin/python3`, a stub that starts the Xcode Python, so it is unclear which process was measured. Memory access is not tested | `run` |
+| RT-02 | Values injected with `cred run` are readable with `ps eww -p <pid>` by another process of the same user when the command is a Homebrew `node` or Homebrew `python3` (both ad-hoc signed). They were not readable for `/usr/bin/python3`, a stub that starts the Xcode Python, so it is unclear which process was measured. Attaching a debugger to the `node` process asked for Touch ID or the password ("Developer Tools Access") and did not attach without it | `run`, `lldb` |
 | RT-04 | Passed within the PoC. Errors and logs name secrets but print no values | Output of all runs |
 | RT-05 | Passed. Node and Python received the injected values | `run` |
+| RT-06 | Every start of an MCP server through cred asks once per server, whatever started it. See "Prompts in a desktop app" | Process log |
 | No TTY | Passed. From a shell started by the Claude desktop app, with no TTY, the Touch ID prompt appeared and decryption worked | `get` |
 
-Not tested yet: RT-06, memory access in RT-02, SE-05 on another Mac, notarization and the Homebrew cask.
+Not tested: SE-05 on another Mac or a Mac without a Secure Enclave (no such Mac was available). Notarization and the Homebrew cask are left to the implementation, which can use the existing release pipeline.
 
 ## Findings
 
@@ -106,8 +107,43 @@ Lessons:
 - After a replacement, cred fails loudly: a keychain prompt that names cred appears where none should, and every command fails
 - The first version of the PoC fell back to an older key stored through go-keyring when it could not read the native item. That hid the replacement. cred must fall back only when the item does not exist, never when it cannot be read (TH-07)
 
-## Unexplained observations
+## Prompts in a desktop app
 
-- After the denied overwrite attempt, the genuine `cred-se-poc` was also asked for the keychain password when it read its own item. The failed access change may have altered the item's access list. Deleting and creating the item again fixed it
-- When `cred-se-poc` ran from a shell started by the Claude desktop app, keychain prompts appeared but `SecItemCopyMatching` returned -128 at once instead of waiting for the answer. Touch ID prompts from the same shell did wait
+RT-06 used a test folder whose `.mcp.json` (project scope) starts two MCP servers through `cred-se-poc run DEMO_TOKEN -- mcpserver`. A logger recorded every new process of the test servers and of 1Password CLI once per second. The Claude desktop app (Code tab) was used.
 
+| Action | Servers started | cred prompts |
+| --- | --- | --- |
+| New session (servers start with the first message, not when the session opens) | 2 | 2 |
+| Switch to another session and back | 2 | 2 |
+| Another new session | 2 | 2 |
+| Restart the app and open a session | 2 | 2 |
+| New session after more than 10 minutes idle | 2 | 2 |
+
+- Each start asks once per server. The count does not depend on time or on what started the server
+- Switching back to a session started its servers again in one case. Switching to another session did not restart that session's servers. When the app restarts servers is up to the app
+- After an app restart, only the session that was opened started its servers
+- The two prompts look the same; the reason text names the command and the secret
+
+### Comparison with 1Password CLI
+
+An existing MCP server started with `op run` (no TTY, started by the desktop app) was observed the same way.
+
+| Action | `op run` started | 1Password prompts |
+| --- | --- | --- |
+| New session | 1 | 1 |
+| Switch to another session and back, 40 seconds later | 1 | 0 |
+
+1Password CLI reused the approval across processes without a TTY. When the reuse ends could not be measured: later actions started no new `op run` process. 1Password's documentation says the authorization expires after 10 minutes of inactivity in the terminal session, with a hard limit of 12 hours, and that on macOS the session is identified by the current `tty` plus a start time. It does not say how processes without a TTY are identified.
+
+Guess, not verified: if every process without a TTY falls into one session, a command that an agent runs from a desktop app (also without a TTY) could reuse the approval given for an MCP server start. cred does not reuse approvals, so it does not have this window.
+
+Sources:
+
+- [1Password app integration security](https://developer.1password.com/docs/cli/app-integration-security/)
+- [Use the 1Password desktop app to sign in to 1Password CLI](https://developer.1password.com/docs/cli/app-integration/)
+
+## Observations on the keychain prompts
+
+- A denied overwrite attempt by another program (`security add-generic-password -U`) makes the item unreadable for cred without a prompt. Rebuilding cred alone does not. The access list read with `SecKeychainItemCopyAccess` (a diagnostic `acl` command in the PoC) is the same before and after, so the cause is not known. Creating the item again fixes it. Like a deletion, this stops cred but leaks nothing
+- Keychain prompts wait for the answer also when the command runs from a shell started by the desktop app. An earlier run seemed to return -128 at once; it most likely received the answer to a prompt left over from the previous step
+- The access list of the key item: decrypt for cred only, change of the access list for nobody without a prompt, partition of cred's team, and no entry that protects deletion
