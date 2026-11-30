@@ -30,6 +30,8 @@ Examples:
   cat token.txt | cred set GITHUB_TOKEN -           # From file via pipe
   cred set ANTHROPIC_API_KEY -n work                # Store in namespace`,
 	Args: cobra.RangeArgs(1, 2),
+	// An error here is about the value or the key, not about usage.
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		key := args[0]
 

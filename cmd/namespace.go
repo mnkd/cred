@@ -120,6 +120,8 @@ Requires a Mac with a Secure Enclave and a signed build of cred.
 Examples:
   cred ns protect work`,
 	Args: cobra.ExactArgs(1),
+	// An error here is about the key or the values, not about usage.
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load()
 		if err != nil {
