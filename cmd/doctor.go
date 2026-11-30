@@ -7,8 +7,8 @@ import (
 	"os"
 
 	"github.com/mnkd/cred/internal/config"
-	"github.com/mnkd/cred/internal/enclave"
 	"github.com/mnkd/cred/internal/keyring"
+	"github.com/mnkd/cred/internal/protect"
 	"github.com/spf13/cobra"
 )
 
@@ -21,7 +21,8 @@ Checks:
   - OS keyring accessibility (read/write)
   - Config file existence and validity
   - Consistency between config metadata and keyring entries
-  - Whether this Mac has a Secure Enclave
+  - Whether this Mac has a Secure Enclave, and whether cred's key can be read
+  - The format of protected values, without decrypting them (no prompt)
 
 Examples:
   cred doctor`,
@@ -63,6 +64,13 @@ Examples:
 			}
 		}
 
+		e := newEnclave()
+		seKey, keyErr := protect.Key{}, protect.ErrUnavailable
+		if e.Available() {
+			seKey, keyErr = protect.LoadKey(e)
+		}
+		protectedUsed := false
+
 		cfg, err := config.Load()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  ✗ Config load: %v\n", err)
@@ -74,8 +82,24 @@ Examples:
 			fmt.Fprintln(os.Stderr, "Checking consistency...")
 			for nsName, nsConfig := range cfg.Namespaces {
 				service := keyring.ServiceName(nsName)
+				protectedUsed = protectedUsed || nsConfig.Protected
 				for key := range nsConfig.Keys {
-					_, err := keyring.Get(service, key)
+					v, err := keyring.Get(service, key)
+					if err == nil && protect.IsEnvelope(v) {
+						protectedUsed = true
+						if keyErr == nil {
+							err = protect.Check(seKey, v)
+						} else {
+							err = errors.New("protected, but the Secure Enclave key cannot be used")
+						}
+						if err != nil {
+							fmt.Fprintf(os.Stderr, "  ✗ %s/%s: %v\n", nsName, key, err)
+							hasError = true
+						} else {
+							fmt.Fprintf(os.Stderr, "  ✓ %s/%s (protected)\n", nsName, key)
+						}
+						continue
+					}
 					if err != nil {
 						if errors.Is(err, keyring.ErrNotFound) {
 							fmt.Fprintf(os.Stderr, "  ⚠ %s/%s: in config but not in keyring\n", nsName, key)
@@ -92,7 +116,9 @@ Examples:
 		}
 
 		// 4. Secure Enclave, used by protected namespaces (ADR-008)
-		reportSecureEnclave(os.Stderr, enclave.Available())
+		if reportSecureEnclave(os.Stderr, e.Available(), keyErr, protectedUsed) {
+			hasError = true
+		}
 
 		if hasError {
 			fmt.Fprintln(os.Stderr, "\nIssues found. See above for details.")
@@ -103,15 +129,30 @@ Examples:
 	},
 }
 
-// reportSecureEnclave reports whether the Secure Enclave can be used. Its
-// absence is not an issue: only protected namespaces need it.
-func reportSecureEnclave(w io.Writer, available bool) {
+// reportSecureEnclave reports whether the Secure Enclave and cred's key can
+// be used, and returns whether that is an issue: it is one only when
+// protected values exist. keyErr is the result of loading the key.
+func reportSecureEnclave(w io.Writer, available bool, keyErr error, protectedUsed bool) bool {
 	fmt.Fprintln(w, "Checking Secure Enclave...")
-	if available {
-		fmt.Fprintln(w, "  ✓ Secure Enclave: available")
-	} else {
+	if !available {
+		if protectedUsed {
+			fmt.Fprintln(w, "  ✗ Secure Enclave: not available on this Mac, but protected values exist")
+			return true
+		}
 		fmt.Fprintln(w, "  - Secure Enclave: not available on this Mac")
+		return false
 	}
+	fmt.Fprintln(w, "  ✓ Secure Enclave: available")
+	switch {
+	case keyErr == nil:
+		fmt.Fprintln(w, "  ✓ Key: readable")
+	case errors.Is(keyErr, protect.ErrKeyMissing) && !protectedUsed:
+		fmt.Fprintln(w, "  - Key: not created (no namespace is protected)")
+	default:
+		fmt.Fprintf(w, "  ✗ Key: %v\n", keyErr)
+		return true
+	}
+	return false
 }
 
 func init() {

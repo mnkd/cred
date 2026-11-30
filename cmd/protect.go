@@ -120,3 +120,18 @@ func protectNamespace(cfg *config.Config, ns string, stderr io.Writer) error {
 	fmt.Fprintln(stderr)
 	return nil
 }
+
+// readSecret reads one value, and decrypts it with one authentication if it
+// is protected.
+func readSecret(ns, key string) (string, error) {
+	v, err := getSecret(keyring.ServiceName(ns), key)
+	if err != nil || !protect.IsEnvelope(v) {
+		return v, err
+	}
+	values, err := protect.Decrypt(newEnclave(), "read "+ns+"/"+key,
+		[]protect.Item{{Namespace: ns, Key: key, Value: v}})
+	if err != nil {
+		return "", err
+	}
+	return values[0], nil
+}
