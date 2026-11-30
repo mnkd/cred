@@ -8,10 +8,10 @@ GOVULNCHECK         := go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VE
 SWIFT_SRC  := internal/enclave/swift/bridge.swift
 SWIFT_DIR  := build/swift
 SWIFT_LIB  := $(SWIFT_DIR)/libcredenclave.a
-# The oldest macOS that Go's linker targets (Go 1.27: 13.0). Without it, cgo
-# objects and the final link default to the macOS of the build machine, which
-# raises cred's minimum. Check it when the Go toolchain changes.
-MACOS_MIN := 13.0
+# The oldest macOS that cred supports. Without it, cgo objects and the final
+# link default to the macOS of the build machine. Keep it in sync with
+# .goreleaser.yml and README.md.
+MACOS_MIN := 26.0
 
 # Passed through the environment, not a #cgo LDFLAGS directive: Go rejects the
 # section swiftc emits in objects named by a directive (see internal/enclave).

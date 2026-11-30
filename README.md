@@ -15,7 +15,7 @@ Inspired by the credential management architecture of GitHub CLI (`gh`).
 
 ## Installation
 
-cred requires a Mac with Apple silicon running macOS 13 or later. Intel Macs are not supported.
+cred requires a Mac with Apple silicon running macOS 26 or later. Intel Macs are not supported.
 
 ### Homebrew
 
