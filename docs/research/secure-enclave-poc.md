@@ -1,6 +1,6 @@
 # Secure Enclave proof of concept: results
 
-Results of the tests defined in plan 025. The PoC code is in `poc/secure-enclave/` and is not part of cred.
+Results of the tests defined in plan 025. The PoC code was in `poc/secure-enclave/` and was not part of cred. It was removed when cred implemented protected namespaces (plan 026); see the history of that directory.
 
 ## Environment
 

@@ -12,6 +12,7 @@ Inspired by the credential management architecture of GitHub CLI (`gh`).
 - **References**: Keep only `cred://<namespace>/<KEY>` in MCP server configs and dotenv files; `cred run` resolves them at launch
 - **Output masking**: `cred run` replaces injected secrets in the command's output with `<concealed by cred>`, like `op run`
 - **.env import**: Bulk migrate from existing `.env` files
+- **Protected namespaces**: Opt in to encrypt a namespace's values with the Secure Enclave, so reading them needs Touch ID or your login password
 
 ## Installation
 
@@ -328,7 +329,43 @@ cred set API_KEY -n work
 cred get API_KEY -n work
 cred list -n work
 cred run -n work -- python app.py
+
+# Encrypt a namespace's values with the Secure Enclave (see below)
+cred ns protect work
 ```
+
+### Protected namespaces
+
+Without protection, any process running as you can read a value without asking you: `cred get` prints it, and `security find-generic-password -w` reads the keychain item directly. An AI agent runs commands as you, so it can do either on its own. A protected namespace closes that: its values are encrypted with a Secure Enclave key that needs Touch ID or your login password for every use.
+
+```bash
+cred ns create work
+cred set NOTION_TOKEN -n work
+cred ns protect work
+
+cred get NOTION_TOKEN -n work               # Asks once, then prints the value
+cred run -n work -- npx @notionhq/notion-mcp-server   # Asks once for the whole run
+```
+
+- `cred ns protect` creates the key on its first run and encrypts every value of the namespace. It asks for nothing
+- New values of a protected namespace are encrypted too, by `cred set` and `cred import`, without a prompt
+- `cred get` and `cred run` ask once per invocation, also when the values come from several namespaces
+  - The prompt names the command and the keys, e.g. `run npx with NOTION_TOKEN`
+  - If you cancel it, the command is not started
+  - An MCP server wrapped with `cred run` asks every time its client starts it
+- Protection cannot be turned off. To stop protecting a namespace, delete it with `cred ns delete`, create it again, and register its values again
+
+What is and is not protected:
+
+- A protected value cannot be read without you, by cred or by any other program
+- Once `cred run` has injected it, it is not protected: other processes running as you can read the environment of the command
+- Any program can delete the key's keychain item, which makes every protected value unrecoverable. `cred doctor` reports it, and the values have to be registered again
+- The values cannot move to another Mac
+
+Requirements:
+
+- A Mac with a Secure Enclave, in a GUI session (not over SSH)
+- The release build from Homebrew. The key item trusts only the cred that created it, so do not mix it with a cred you built yourself: a key created by one is not meant to be used by the other
 
 ### Shell integration examples
 
@@ -353,13 +390,16 @@ rm .env                       # Remove the original file
 ### `cred doctor` — Environment diagnostics
 
 ```bash
-# Check keyring availability, config file, consistency, and the Secure Enclave
+# Check keyring availability, config file, consistency, and the Secure Enclave.
+# Protected values are checked for their format only, so nothing asks for Touch ID
 cred doctor
 # ✓ Keyring: accessible
 # ✓ Config: ~/.config/cred/config.yml
 # ✓ default/OPENAI_API_KEY
 # ⚠ default/OLD_KEY: in config but not in keyring
+# ✓ work/NOTION_TOKEN (protected)
 # ✓ Secure Enclave: available
+# ✓ Key: readable
 ```
 
 ## Config File
@@ -380,9 +420,12 @@ namespaces:
       ANTHROPIC_API_KEY: {}
   work:
     description: "Work credentials"
+    protected: true
     keys:
       AWS_ACCESS_KEY_ID: {}
 ```
+
+`protected: true` decides how new values are written. Reading does not depend on it: an encrypted value is decrypted either way, and a namespace that holds an encrypted value stays protected even if the line is removed.
 
 ## Testing
 
@@ -435,7 +478,7 @@ API_TOKEN=cred://work/JIRA_TOKEN cred run -- ./testcred API_TOKEN
 
 ### Manual checks with MCP clients and Ctrl-C
 
-`scripts/manual-check/` checks what the automated tests cannot: that an MCP server wrapped with `cred run` connects in Claude Code and Codex with its output masked, and that Ctrl-C stops a command under `cred run`. See [scripts/manual-check/README.md](scripts/manual-check/README.md).
+`scripts/manual-check/` checks what the automated tests cannot: that an MCP server wrapped with `cred run` connects in Claude Code and Codex with its output masked, that Ctrl-C stops a command under `cred run`, and that a protected namespace asks once per run. See [scripts/manual-check/README.md](scripts/manual-check/README.md).
 
 ## Architecture
 
@@ -453,7 +496,8 @@ cred
 │   ├── exit.go                   # Exit code passed from the command to main
 │   ├── import.go                 # cred import .env
 │   ├── doctor.go                 # cred doctor
-│   ├── namespace.go              # cred ns {list,create,default,delete}
+│   ├── namespace.go              # cred ns {list,create,default,delete,protect}
+│   ├── protect.go                # Reading and writing values of protected namespaces
 │   └── testcred/
 │       └── main.go               # Test helper: prints env vars as KEY=VALUE
 ├── integration/
@@ -472,6 +516,10 @@ cred
     │   └── env.go                # .env file parser (import, run --env-file)
     ├── mask/
     │   └── mask.go               # Streaming secret masking (cred run output)
+    ├── protect/
+    │   ├── protect.go            # Secure Enclave key and decryption with one prompt
+    │   ├── envelope.go           # Encrypted value format (cred-se:v1)
+    │   └── protecttest/          # Software stand-in for the Secure Enclave in tests
     └── ref/
         └── ref.go                # cred:// reference parser
 ```
@@ -484,6 +532,10 @@ user:    "{key_name}"          (e.g., "OPENAI_API_KEY")
 secret:  "{actual_value}"      (e.g., "sk-xxxxxxxxxxxx")
 ```
 
+In a protected namespace, the secret is an envelope instead of the value: `cred-se:v1:` followed by base64 of JSON with the key ID, an ephemeral P-256 public key, a salt, a nonce, and the AES-256-GCM ciphertext. The key is derived with ECDH against the Secure Enclave key and HKDF-SHA256, and the namespace and key name are authenticated with the ciphertext, so an envelope moved to another item does not decrypt.
+
+The Secure Enclave key's blob is a separate item, `cred-se` / `key`. cred stores it through the Security framework, not `/usr/bin/security`, so only cred can read it. The blob is usable only by this Mac's Secure Enclave, and only after Touch ID or the login password.
+
 ## Comparison with gh CLI
 
 | Feature | gh CLI | cred |
@@ -494,6 +546,7 @@ secret:  "{actual_value}"      (e.g., "sk-xxxxxxxxxxxx")
 | Env injection | N/A | `cred run` |
 | Output masking | N/A | `cred run` (on by default) |
 | .env import | N/A | `cred import` |
+| Touch ID before reading | N/A | Protected namespaces (opt-in) |
 
 ## Dependencies
 

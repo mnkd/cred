@@ -2,7 +2,7 @@
 
 ## Problem
 
-ADR-008 decided to protect the values of a namespace with a Secure Enclave key that needs the user's presence, as an opt-in. ADR-009 decided to keep Go and call a small Swift library for the Apple APIs. This plan decides how to build it. The proof of concept is in `poc/secure-enclave/`, and its results in `docs/research/secure-enclave-poc.md`.
+ADR-008 decided to protect the values of a namespace with a Secure Enclave key that needs the user's presence, as an opt-in. ADR-009 decided to keep Go and call a small Swift library for the Apple APIs. This plan decides how to build it. The proof of concept was in `poc/secure-enclave/` until the second pull request, and its results are in `docs/research/secure-enclave-poc.md`.
 
 ## Behavior
 
@@ -73,7 +73,8 @@ cred never falls back to plaintext or to another key.
 
 - One P-256 key agreement key per user on the Mac
   - Access control: `.privateKeyUsage` and `.userPresence`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-- The key blob (`dataRepresentation`) and the public key are stored together with `SecItemAdd`, as a generic password with service `cred-se` and account `key`, in the file-based keychain with the default access list. Only cred can read it
+- The key blob (`dataRepresentation`) is stored with `SecItemAdd`, as a generic password with service `cred-se` and account `key`, in the file-based keychain with the default access list. Only cred can read it
+  - The public key is derived from the blob without a prompt, so it is not stored and cannot disagree with the blob
 - Before encrypting, cred checks that the key refuses to work without authentication (ECDH with a context whose `interactionNotAllowed` is set). A key that works is not cred's
 
 ### Envelope
@@ -93,7 +94,7 @@ cred never falls back to plaintext or to another key.
 ### Packages
 
 - `internal/enclave` (new) — the Swift bridge (ADR-009)
-  - `bridge.swift`: C functions for: availability, creating the key, the public key of a blob, the presence check, opening and closing an authenticated context, ECDH with that context, and storing, reading and deleting the key item with `SecItemAdd`
+  - `bridge.swift`: C functions for: availability, creating the key, the public key of a blob, the presence check, opening and closing an authenticated context, ECDH with that context, and adding and reading the key item with `SecItemAdd`. Nothing deletes the key item; `cred` has no command that needs it
   - `enclave.go`: cgo wrappers. Values cross as byte buffers, errors as strings
   - No cred logic
 - `internal/protect` (new) — pure Go, unit-tested
@@ -104,7 +105,7 @@ cred never falls back to plaintext or to another key.
     ```go
     type Enclave interface {
         Available() bool
-        CreateKey() (blob, pub []byte, err error)
+        CreateKey() (blob []byte, err error)
         PublicKey(blob []byte) ([]byte, error)
         RequiresPresence(blob []byte) bool
         Authenticate(reason string) (Session, error)

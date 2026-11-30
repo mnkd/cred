@@ -9,7 +9,8 @@ ROOT="$(cd "$SRC/../.." && pwd)"
 KIT="${XDG_CACHE_HOME:-$HOME/.cache}/cred-manual-check"
 
 mkdir -p "$KIT"
-(cd "$ROOT" && go build -o "$KIT/cred-dev" . && go build -o "$KIT/mcpserver" ./scripts/manual-check/mcpserver)
+# cred links the Swift bridge, so it is built with make, not plain go build.
+(cd "$ROOT" && make build >/dev/null && cp cred "$KIT/cred-dev" && go build -o "$KIT/mcpserver" ./scripts/manual-check/mcpserver)
 echo "built $KIT/cred-dev and $KIT/mcpserver"
 
 # A dummy value, not a secret. References read the keychain directly, so
