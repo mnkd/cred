@@ -24,9 +24,9 @@ The git tag is the single source of truth for the version. No source code change
    git push origin v0.2.0
    ```
 4. GitHub Actions runs GoReleaser automatically:
-   - Builds binaries (darwin amd64/arm64)
+   - Builds binaries (darwin arm64)
    - Creates a GitHub Release
-   - Pushes the Homebrew formula to `mnkd/homebrew-tap`
+   - Pushes the Homebrew cask to `mnkd/homebrew-tap`
 
 ## Verification
 
