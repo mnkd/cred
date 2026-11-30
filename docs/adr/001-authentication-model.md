@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. Amended by ADR-008: namespaces can opt in to user confirmation backed by the Secure Enclave. This decision still holds for namespaces that do not.
 
 ## Context
 
