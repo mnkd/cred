@@ -3,9 +3,11 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/mnkd/cred/internal/config"
+	"github.com/mnkd/cred/internal/enclave"
 	"github.com/mnkd/cred/internal/keyring"
 	"github.com/spf13/cobra"
 )
@@ -19,6 +21,7 @@ Checks:
   - OS keyring accessibility (read/write)
   - Config file existence and validity
   - Consistency between config metadata and keyring entries
+  - Whether this Mac has a Secure Enclave
 
 Examples:
   cred doctor`,
@@ -88,6 +91,9 @@ Examples:
 			}
 		}
 
+		// 4. Secure Enclave, used by protected namespaces (ADR-008)
+		reportSecureEnclave(os.Stderr, enclave.Available())
+
 		if hasError {
 			fmt.Fprintln(os.Stderr, "\nIssues found. See above for details.")
 		} else {
@@ -95,6 +101,17 @@ Examples:
 		}
 		return nil
 	},
+}
+
+// reportSecureEnclave reports whether the Secure Enclave can be used. Its
+// absence is not an issue: only protected namespaces need it.
+func reportSecureEnclave(w io.Writer, available bool) {
+	fmt.Fprintln(w, "Checking Secure Enclave...")
+	if available {
+		fmt.Fprintln(w, "  ✓ Secure Enclave: available")
+	} else {
+		fmt.Fprintln(w, "  - Secure Enclave: not available on this Mac")
+	}
 }
 
 func init() {

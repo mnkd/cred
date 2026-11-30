@@ -1,8 +1,17 @@
 version: 2
 
+# The Swift bridge for the Secure Enclave is one static library that holds
+# both architectures (see `make swift`).
+before:
+  hooks:
+    - make swift
+
 builds:
   - env:
       - CGO_ENABLED=1
+      # Same as CGO_CFLAGS and CGO_LDFLAGS in the Makefile; keep MACOS_MIN in sync.
+      - CGO_CFLAGS=-mmacosx-version-min=13.0
+      - CGO_LDFLAGS=-mmacosx-version-min=13.0 build/swift/libcredenclave.a
     goos:
       - darwin
     goarch:
