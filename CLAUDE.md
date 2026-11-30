@@ -10,9 +10,12 @@ make test        # go test ./...
 make install     # go install .
 ```
 
+Use the Makefile, not plain `go build` / `go test`: it builds the Swift bridge (`make swift`) and sets `CGO_LDFLAGS` and `CGO_CFLAGS` for it.
+
 ## Architecture
 
 - `cmd/` — cobra subcommands
+- `internal/enclave/` — Swift bridge for the Secure Enclave (ADR-009), built by `make swift`
 - `internal/keyring/` — timeout wrapper for zalando/go-keyring
 - `internal/config/` — read/write ~/.config/cred/config.yml
 - `internal/env/` — .env file parser

@@ -33,20 +33,14 @@ brew uninstall --formula --force cred
 
 `/opt/homebrew/bin/cred` stays the same, so MCP configs that use it need no change.
 
-### Go install
-
-Requires Go 1.26 or later.
-
-```bash
-go install github.com/mnkd/cred@latest
-```
-
 ### Build from source
+
+Requires Go 1.26 or later and Xcode (for the Swift compiler). cred links a small Swift library for the Secure Enclave, which `make` builds first, so `go install` and plain `go build` do not work.
 
 ```bash
 git clone https://github.com/mnkd/cred.git
 cd cred
-go build -o cred .
+make build
 ```
 
 ## Usage
@@ -357,12 +351,13 @@ rm .env                       # Remove the original file
 ### `cred doctor` — Environment diagnostics
 
 ```bash
-# Check keyring availability, config file, and consistency
+# Check keyring availability, config file, consistency, and the Secure Enclave
 cred doctor
 # ✓ Keyring: accessible
 # ✓ Config: ~/.config/cred/config.yml
 # ✓ default/OPENAI_API_KEY
 # ⚠ default/OLD_KEY: in config but not in keyring
+# ✓ Secure Enclave: available
 ```
 
 ## Config File
@@ -464,6 +459,9 @@ cred
 ├── scripts/
 │   └── manual-check/             # Manual checks with MCP clients and Ctrl-C
 └── internal/
+    ├── enclave/
+    │   ├── enclave.go            # Go side of the Swift bridge (cgo)
+    │   └── swift/bridge.swift    # Secure Enclave calls, built by `make swift`
     ├── keyring/
     │   └── keyring.go            # OS keyring wrapper (3-second timeout)
     ├── config/
