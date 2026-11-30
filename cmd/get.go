@@ -29,6 +29,8 @@ Examples:
   cred get OPENAI_API_KEY | xclip                            # Copy to clipboard (Linux)
   curl -H "Authorization: Bearer $(cred get TOKEN)" URL      # Use in curl`,
 	Args: cobra.ExactArgs(1),
+	// An error here is about the value, not about how the command was used.
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		key := args[0]
 
