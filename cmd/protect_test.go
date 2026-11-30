@@ -72,8 +72,12 @@ func TestProtectNamespace(t *testing.T) {
 	cfg := testConfig(map[string][]string{"work": {"A", "B", "MISSING"}, "other": {"C"}})
 
 	var out strings.Builder
-	if err := protectNamespace(cfg, "work", &out); err != nil {
+	encrypted, skipped, err := protectNamespace(cfg, "work", &out)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if encrypted != 2 || skipped != 0 {
+		t.Errorf("encrypted %d, skipped %d; want 2 and 0", encrypted, skipped)
 	}
 	if len(e.Reasons) != 0 {
 		t.Errorf("protect asked the user %d times; encrypting needs no prompt", len(e.Reasons))
@@ -105,8 +109,12 @@ func TestProtectNamespace(t *testing.T) {
 	a := items["cred:work/A"]
 	items["cred:work/NEW"] = "value-new"
 	cfg.SetKeyMeta("work", "NEW", config.KeyMeta{})
-	if err := protectNamespace(cfg, "work", io.Discard); err != nil {
+	encrypted, skipped, err = protectNamespace(cfg, "work", io.Discard)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if encrypted != 1 || skipped != 2 {
+		t.Errorf("second run: encrypted %d, skipped %d; want 1 and 2", encrypted, skipped)
 	}
 	if items["cred:work/A"] != a {
 		t.Error("an encrypted value was encrypted again")
@@ -137,7 +145,7 @@ func TestProtectNamespaceErrors(t *testing.T) {
 			stubEnclave(t, tt.enclave)
 			cfg := testConfig(map[string][]string{"work": {"A"}})
 
-			err := protectNamespace(cfg, tt.ns, io.Discard)
+			_, _, err := protectNamespace(cfg, tt.ns, io.Discard)
 			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -145,6 +153,88 @@ func TestProtectNamespaceErrors(t *testing.T) {
 				t.Error("the namespace was changed")
 			}
 		})
+	}
+}
+
+func TestProtectNamespaceAfterKeyLoss(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(cfg *config.Config, items map[string]string)
+	}{
+		{
+			// The namespace itself holds envelopes of the lost key.
+			name:  "envelopes in the namespace",
+			setup: func(cfg *config.Config, items map[string]string) {},
+		},
+		{
+			// Another namespace is protected; its values need the lost key.
+			name: "another protected namespace",
+			setup: func(cfg *config.Config, items map[string]string) {
+				cfg.SetKeyMeta("new", "N", config.KeyMeta{})
+				items["cred:new/N"] = "value-n"
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			items := map[string]string{"cred:work/A": "value-a"}
+			stubStore(t, items)
+			e := &protecttest.Enclave{}
+			stubEnclave(t, e)
+			cfg := testConfig(map[string][]string{"work": {"A"}})
+			if _, _, err := protectNamespace(cfg, "work", io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			e.Item = nil // the key item is deleted
+			tt.setup(cfg, items)
+			target := "work"
+			if _, ok := cfg.Namespaces["new"]; ok {
+				target = "new"
+			}
+			before := items["cred:"+target+"/"+map[string]string{"work": "A", "new": "N"}[target]]
+
+			_, _, err := protectNamespace(cfg, target, io.Discard)
+			if !errors.Is(err, protect.ErrKeyMissing) {
+				t.Fatalf("err = %v, want ErrKeyMissing", err)
+			}
+			if !strings.Contains(err.Error(), "work") {
+				t.Errorf("err = %v, want it to name the protected namespace work", err)
+			}
+			if e.Created != 1 {
+				t.Errorf("created %d keys; a new key must not replace the lost one", e.Created)
+			}
+			if after := items["cred:"+target+"/"+map[string]string{"work": "A", "new": "N"}[target]]; after != before {
+				t.Error("a value was changed")
+			}
+		})
+	}
+}
+
+func TestProtectNamespaceRejectsEnvelopeOfAnotherKey(t *testing.T) {
+	other := &protecttest.Enclave{}
+	ok, err := protect.EncryptionKey(other, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := protect.Seal(ok, "work", "A", "value-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]string{"cred:work/A": foreign, "cred:work/B": "value-b"}
+	stubStore(t, items)
+	e := &protecttest.Enclave{}
+	if _, err := protect.EncryptionKey(e, true); err != nil {
+		t.Fatal(err)
+	}
+	stubEnclave(t, e)
+	cfg := testConfig(map[string][]string{"work": {"A", "B"}})
+
+	_, _, err = protectNamespace(cfg, "work", io.Discard)
+	if !errors.Is(err, protect.ErrOtherKey) {
+		t.Fatalf("err = %v, want ErrOtherKey", err)
+	}
+	if items["cred:work/B"] != "value-b" || cfg.Namespaces["work"].Protected {
+		t.Error("the namespace was changed")
 	}
 }
 
@@ -195,6 +285,54 @@ func TestSecretWriter(t *testing.T) {
 			}
 			if tt.wantEnc && decrypt(t, e, "work", "NEW", got) != "value-new" {
 				t.Error("the stored envelope does not decrypt to the value")
+			}
+		})
+	}
+}
+
+func TestSecretWriterSkipsUnreadableValues(t *testing.T) {
+	e := &protecttest.Enclave{}
+	k, err := protect.EncryptionKey(e, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := protect.Seal(k, "work", "B", "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name    string
+		items   map[string]string
+		wantEnc bool
+		wantErr bool
+	}{
+		{"unreadable, then plain", map[string]string{"cred:work/B": "b"}, false, false},
+		{"unreadable, then envelope", map[string]string{"cred:work/B": envelope}, true, false},
+		{"nothing readable", map[string]string{}, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stubStore(t, tt.items)
+			stubEnclave(t, e)
+			read := getSecret
+			getSecret = func(service, key string) (string, error) {
+				if key == "A" {
+					return "", keyring.ErrTimeout
+				}
+				return read(service, key)
+			}
+			cfg := testConfig(map[string][]string{"work": {"A", "B"}})
+			if tt.name == "nothing readable" {
+				cfg = testConfig(map[string][]string{"work": {"A"}})
+			}
+
+			w, err := newSecretWriter(cfg, "work")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error = %v", err, tt.wantErr)
+			}
+			if err == nil && (w.key != nil) != tt.wantEnc {
+				t.Errorf("encrypts = %v, want %v", w.key != nil, tt.wantEnc)
 			}
 		})
 	}

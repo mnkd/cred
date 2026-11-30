@@ -38,7 +38,7 @@ type Session interface {
 
 var (
 	ErrUnavailable    = errors.New("this Mac has no Secure Enclave that cred can use")
-	ErrKeyMissing     = errors.New("the Secure Enclave key is gone, so protected values cannot be recovered; delete the namespace with `cred namespace delete`, create it again, and register its values again")
+	ErrKeyMissing     = errors.New("the Secure Enclave key is gone, so protected values cannot be recovered; delete each protected namespace with `cred namespace delete` (to delete the default namespace, first make another one the default with `cred namespace default`), create it again, and register its values again")
 	ErrKeyUnreadable  = errors.New("the Secure Enclave key cannot be read; it may have been replaced, or access was denied")
 	ErrNoPresence     = errors.New("the Secure Enclave key works without user presence, so cred did not create it; refusing to encrypt with it")
 	ErrOtherKey       = errors.New("encrypted with another Secure Enclave key, so it cannot be recovered")

@@ -38,10 +38,10 @@ func TestReportSecureEnclave(t *testing.T) {
 			wantIssue: true,
 		},
 		{
-			name:      "no key yet",
+			name:      "nothing protected, so the key is not checked",
 			available: true,
-			keyErr:    protect.ErrKeyMissing,
-			want:      "Checking Secure Enclave...\n  ✓ Secure Enclave: available\n  - Key: not created (no namespace is protected)\n",
+			keyErr:    protect.ErrUnavailable,
+			want:      "Checking Secure Enclave...\n  ✓ Secure Enclave: available\n  - Key: not checked (no namespace is protected)\n",
 		},
 		{
 			name:      "key missing with protected namespaces",
@@ -55,6 +55,7 @@ func TestReportSecureEnclave(t *testing.T) {
 			name:      "key unreadable",
 			available: true,
 			keyErr:    errors.New("cannot be read"),
+			protected: true,
 			want:      "Checking Secure Enclave...\n  ✓ Secure Enclave: available\n  ✗ Key: cannot be read\n",
 			wantIssue: true,
 		},

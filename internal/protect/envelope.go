@@ -126,6 +126,10 @@ func newGCM(shared, salt []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
+// aad binds an envelope to its key and to where it is stored. Each variable
+// field is prefixed with its length: names may contain "|", and without the
+// lengths ("a|b", "c") and ("a", "b|c") would give the same bytes.
 func aad(kid, namespace, key string) []byte {
-	return []byte("cred|v1|" + algV1 + "|" + kid + "|" + namespace + "|" + key)
+	return fmt.Appendf(nil, "cred|v1|%s|%d:%s|%d:%s|%d:%s",
+		algV1, len(kid), kid, len(namespace), namespace, len(key), key)
 }

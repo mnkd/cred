@@ -11,10 +11,10 @@ ADR-008 decided to protect the values of a namespace with a Secure Enclave key t
 One command is added. Nothing else changes for namespaces that are not protected.
 
 - `cred namespace protect NAME`
-  - Creates the Secure Enclave key if there is none yet
+  - Creates the Secure Enclave key if there is none yet and no namespace holds protected values. If the key is gone while protected values exist, it fails instead, since a new key would hide that they cannot be recovered
   - Encrypts every value of the namespace and replaces its keychain item, then marks the namespace as protected in `config.yml`
   - Shows no prompt: the values are read as they are today, and encryption needs only the public key
-  - Can be run again after an interruption; values that are already encrypted are skipped
+  - Can be run again after an interruption; values that are already encrypted are skipped, after checking that they belong to the current key
 
 Protection is one way. There is no command to turn it off:
 
@@ -52,7 +52,9 @@ Values decrypted this way are secrets for output masking (ADR-007), like values 
 
 - A value is protected if its keychain item holds an envelope (the value starts with `cred-se:v1:`). Decryption depends on this, not on `config.yml`
 - The mark in `config.yml` decides how new values are written
-- A namespace that already holds an envelope is treated as protected when writing, even if `config.yml` says otherwise. Editing `config.yml` alone must not make new values plaintext
+- A namespace that already holds an envelope is treated as protected when writing, even if `config.yml` says otherwise. Removing the mark from `config.yml` must not make new values plaintext
+  - Only the first readable value is checked; see `writesProtected` for why that is enough
+  - Removing the namespace's keys from `config.yml` as well does make new values plaintext. go-keyring cannot list a service's items, so this is not covered
 
 ### Failures
 
@@ -86,7 +88,8 @@ cred never falls back to plaintext or to another key.
   - `nonce`: 12 random bytes
   - `ct`: AES-256-GCM ciphertext followed by the tag
 - Key: HKDF-SHA256 of the ECDH shared secret with `salt`, info `cred secret v1`, 32 bytes
-- Additional authenticated data: `cred|v1|p256-ecdh-hkdf-sha256-aes256gcm|<kid>|<namespace>|<key>`
+- Additional authenticated data: `cred|v1|p256-ecdh-hkdf-sha256-aes256gcm|<len>:<kid>|<len>:<namespace>|<len>:<key>`, where `<len>` is the byte length of the field that follows
+  - The lengths keep names that contain `|` apart: without them, (`a|b`, `c`) and (`a`, `b|c`) would give the same data
 - The envelope is stored through go-keyring in the existing item (`cred:<namespace>`, account `<key>`)
 
 ## Code

@@ -124,10 +124,20 @@ Examples:
 		if err != nil {
 			return err
 		}
-		if err := protectNamespace(cfg, args[0], os.Stderr); err != nil {
+		name := args[0]
+		encrypted, skipped, err := protectNamespace(cfg, name, os.Stderr)
+		if err != nil {
 			return err
 		}
-		return cfg.Save()
+		if err := cfg.Save(); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "✓ Protected namespace %q: %d encrypted", name, encrypted)
+		if skipped > 0 {
+			fmt.Fprintf(os.Stderr, ", %d already encrypted", skipped)
+		}
+		fmt.Fprintln(os.Stderr)
+		return nil
 	},
 }
 

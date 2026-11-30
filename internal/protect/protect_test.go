@@ -255,3 +255,12 @@ func TestCheck(t *testing.T) {
 		t.Errorf("Check(other key) = %v, want ErrOtherKey", err)
 	}
 }
+
+func TestDecryptRejectsMoveAcrossSeparator(t *testing.T) {
+	e, k := newKey(t)
+	s := seal(t, k, "a|b", "c", "value")
+	_, err := protect.Decrypt(e, "r", []protect.Item{{Namespace: "a", Key: "b|c", Value: s}})
+	if !errors.Is(err, protect.ErrDecrypt) {
+		t.Fatalf("err = %v, want ErrDecrypt", err)
+	}
+}

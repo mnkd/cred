@@ -64,10 +64,17 @@ Examples:
 			}
 		}
 
+		// The key item is read only when protected values exist: an item
+		// that another build of cred created may make the keychain ask.
 		e := newEnclave()
-		seKey, keyErr := protect.Key{}, protect.ErrUnavailable
-		if e.Available() {
-			seKey, keyErr = protect.LoadKey(e)
+		var seKey protect.Key
+		var keyErr error = protect.ErrUnavailable
+		keyLoaded := false
+		loadKey := func() {
+			if !keyLoaded && e.Available() {
+				seKey, keyErr = protect.LoadKey(e)
+			}
+			keyLoaded = true
 		}
 		protectedUsed := false
 
@@ -87,6 +94,7 @@ Examples:
 					v, err := keyring.Get(service, key)
 					if err == nil && protect.IsEnvelope(v) {
 						protectedUsed = true
+						loadKey()
 						if keyErr == nil {
 							err = protect.Check(seKey, v)
 						} else {
@@ -116,6 +124,9 @@ Examples:
 		}
 
 		// 4. Secure Enclave, used by protected namespaces (ADR-008)
+		if protectedUsed {
+			loadKey()
+		}
 		if reportSecureEnclave(os.Stderr, e.Available(), keyErr, protectedUsed) {
 			hasError = true
 		}
@@ -131,7 +142,8 @@ Examples:
 
 // reportSecureEnclave reports whether the Secure Enclave and cred's key can
 // be used, and returns whether that is an issue: it is one only when
-// protected values exist. keyErr is the result of loading the key.
+// protected values exist. keyErr is the result of loading the key, which is
+// not loaded when no value is protected.
 func reportSecureEnclave(w io.Writer, available bool, keyErr error, protectedUsed bool) bool {
 	fmt.Fprintln(w, "Checking Secure Enclave...")
 	if !available {
@@ -144,10 +156,10 @@ func reportSecureEnclave(w io.Writer, available bool, keyErr error, protectedUse
 	}
 	fmt.Fprintln(w, "  ✓ Secure Enclave: available")
 	switch {
+	case !protectedUsed:
+		fmt.Fprintln(w, "  - Key: not checked (no namespace is protected)")
 	case keyErr == nil:
 		fmt.Fprintln(w, "  ✓ Key: readable")
-	case errors.Is(keyErr, protect.ErrKeyMissing) && !protectedUsed:
-		fmt.Fprintln(w, "  - Key: not created (no namespace is protected)")
 	default:
 		fmt.Fprintf(w, "  ✗ Key: %v\n", keyErr)
 		return true
