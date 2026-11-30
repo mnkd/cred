@@ -5,7 +5,7 @@ Inspired by the credential management architecture of GitHub CLI (`gh`).
 
 ## Features
 
-- **No session management**: Uses macOS Keychain — no re-authentication like `op signin` required
+- **No sign-in session**: Uses macOS Keychain — nothing like `op signin` to keep alive. Only protected namespaces ask you, once per command
 - **macOS only**: Designed specifically for local development on macOS
 - **Namespace organization**: Group credentials by project or environment
 - **Env injection**: Automatically inject as environment variables with `cred run -- python app.py`
@@ -46,12 +46,14 @@ cd cred
 make build
 ```
 
+The Secure Enclave key of protected namespaces trusts only the cred that created it, so do not use a build of your own and the Homebrew release with the same protected namespaces (see [Protected namespaces](#protected-namespaces)).
+
 ## Usage
 
 ### `cred set` — Store a secret
 
 ```bash
-# Enter value via input prompt (visible on screen)
+# Enter value via input prompt (input is hidden)
 cred set OPENAI_API_KEY
 
 # Store with value specified directly
@@ -77,9 +79,6 @@ cred set OPENAI_API_KEY sk-new-key
 # Output value to stdout (no trailing newline)
 cred get OPENAI_API_KEY
 
-# Assign to a shell variable via command substitution
-export OPENAI_API_KEY=$(cred get OPENAI_API_KEY)
-
 # Copy to clipboard via pipe (macOS)
 cred get OPENAI_API_KEY | pbcopy
 
@@ -90,9 +89,11 @@ cred get DB_PASSWORD -n work
 curl -H "Authorization: Bearer $(cred get GITHUB_TOKEN)" https://api.github.com/user
 ```
 
+To pass a secret to a command as an environment variable, use [`cred run`](#cred-run--run-a-command-with-injected-environment-variables) rather than `export VAR=$(cred get ...)`. An exported value reaches the current shell and every process it starts, and `cred run` does not mask it.
+
 #### Why a `%` appears at the end of the output
 
-The value is printed without a trailing newline. Command substitution strips trailing newlines on its own, so the `$(cred get ...)` examples above behave the same either way. What the omission protects are the paths that carry the bytes through verbatim: piping to `pbcopy` / `xclip` and pasting the value somewhere else, or redirecting it to a file. A newline that survives those paths ends up inside the header value or the token being compared.
+The value is printed without a trailing newline. Command substitution strips trailing newlines on its own, so the `$(cred get ...)` examples above behave the same either way. What the omission protects are the paths that carry the bytes through verbatim: piping to `pbcopy` and pasting the value somewhere else, or redirecting it to a file. A newline that survives those paths ends up inside the header value or the token being compared.
 
 Because the output does not end with a newline, zsh appends a reverse-video `%` before drawing the next prompt. That marker comes from zsh (the `PROMPT_SP` option), not from `cred`, and is not part of the stored value. Other shells such as bash show nothing and simply continue with the prompt on the same line.
 
@@ -134,6 +135,11 @@ cred list -n work
 cred list --all
 cred ls -a
 ```
+
+- Without `--all`, the output shows the update time of each key
+  - A key not updated for more than 90 days gets a warning such as `⚠ 120 days since last update`
+  - The header names the namespace, with `(protected)` for a protected namespace
+- `--all` shows only the namespace, the key, and the description: no update time, no warning, and no `(protected)`
 
 ### `cred import` — Import from .env file
 
@@ -307,6 +313,8 @@ Claude Code (an entry under `mcpServers` in `.mcp.json` or `~/.claude.json`):
 ```bash
 # List namespaces (* marks the current default)
 cred ns list
+# * default (2 keys)
+#   work (1 keys, protected)
 
 # Create a new namespace
 cred ns create work
@@ -367,6 +375,9 @@ With MCP servers:
   - Claude Code starts every enabled MCP server when a session starts; the desktop app starts them with the first message
   - So a session that uses two servers with protected values shows two prompts, one after the other
   - A server that gets only values of namespaces that are not protected asks for nothing
+- The client waits only a limited time for a server to start. If you are slow to approve the prompt, the client may give up on the server
+  - In Claude Code, raise the limit with the `MCP_TIMEOUT` environment variable (milliseconds), e.g. `MCP_TIMEOUT=30000 claude`
+  - In Codex, set `startup_timeout_sec` in the server's entry
 
 What is and is not protected:
 
@@ -380,16 +391,41 @@ Requirements:
 - A Mac with a Secure Enclave, in a GUI session (not over SSH)
 - The release build from Homebrew. The key item trusts only the cred that created it, so do not mix it with a cred you built yourself: a key created by one is not meant to be used by the other
 
+### Using cred with AI agents
+
+An agent runs commands as you, so it can read every value of a namespace that is not protected. Protect the namespaces that hold secrets an agent should not see, and also keep the agent from running `cred` and `security` on its own.
+
+Claude Code (`~/.claude/settings.json`, or `.claude/settings.json` in a project):
+
+```json
+{
+  "permissions": {
+    "deny": ["Bash(cred:*)", "Bash(security:*)"]
+  }
+}
+```
+
+- This does not stop MCP servers wrapped with `cred run`
+  - The client starts them itself, not through the agent's Bash tool
+- A deny rule is not a security boundary
+  - It matches the command as written, so a different form of the same command, such as an absolute path or a script, may get through
+  - Protected namespaces are what keep a value from the agent; the rule only keeps the agent from trying
+- Other agents have similar settings for commands they must not run. Deny the same two commands there
+
+Treat the prompt as a signal:
+
+- Expect it only when you start something that reads a protected value: a client starting its MCP servers, or a `cred get` / `cred run` you typed
+- If it appears at any other time, for example in the middle of an agent's task, cancel it
+  - The prompt names the command and the keys, so check them before you approve
+  - No approval is reused, so a command cannot borrow an earlier one; an unexpected prompt means something is trying to read the value now
+
 ### Shell integration examples
 
-```bash
-# Auto-export in .bashrc / .zshrc
-export OPENAI_API_KEY=$(cred get OPENAI_API_KEY)
-export ANTHROPIC_API_KEY=$(cred get ANTHROPIC_API_KEY)
+Do not export secrets from `.bashrc` / `.zshrc` with `$(cred get ...)`. Every process you start from the shell gets them, `cred run` does not mask them, and with a protected namespace each `cred get` asks for Touch ID every time a shell opens. Wrap the commands that need them with `cred run` instead.
 
+```bash
 # Copy to clipboard via pipe
-cred get OPENAI_API_KEY | pbcopy    # macOS
-cred get OPENAI_API_KEY | xclip     # Linux
+cred get OPENAI_API_KEY | pbcopy
 
 # Pass secrets to other tools
 gh secret set OPENAI_API_KEY --body "$(cred get OPENAI_API_KEY)"
@@ -398,6 +434,13 @@ gh secret set OPENAI_API_KEY --body "$(cred get OPENAI_API_KEY)"
 cred import .env --dry-run   # Preview first
 cred import .env              # Import
 rm .env                       # Remove the original file
+```
+
+### `cred version` — Show the version
+
+```bash
+cred version
+# cred version 0.4.0
 ```
 
 ### `cred doctor` — Environment diagnostics
@@ -511,6 +554,8 @@ cred
 │   ├── doctor.go                 # cred doctor
 │   ├── namespace.go              # cred ns {list,create,default,delete,protect}
 │   ├── protect.go                # Reading and writing values of protected namespaces
+│   ├── environ.go                # Setting a variable in the environment passed to a command
+│   ├── version.go                # cred version
 │   └── testcred/
 │       └── main.go               # Test helper: prints env vars as KEY=VALUE
 ├── integration/
@@ -524,7 +569,8 @@ cred
     ├── keyring/
     │   └── keyring.go            # OS keyring wrapper (3-second timeout)
     ├── config/
-    │   └── config.go             # YAML config file management
+    │   ├── config.go             # YAML config file management
+    │   └── migrate.go            # Config schema migrations
     ├── env/
     │   └── env.go                # .env file parser (import, run --env-file)
     ├── mask/
@@ -553,7 +599,7 @@ The Secure Enclave key's blob is a separate item, `cred-se` / `key`. cred stores
 
 | Feature | gh CLI | cred |
 |---------|--------|------|
-| Backend | zalando/go-keyring | zalando/go-keyring (same) |
+| Backend | zalando/go-keyring | zalando/go-keyring, plus the Security framework for the Secure Enclave key |
 | Key design | `gh:{hostname}` + `{username}` | `cred:{namespace}` + `{key_name}` |
 | Purpose | GitHub tokens only | General-purpose (any API key) |
 | Env injection | N/A | `cred run` |
@@ -567,6 +613,12 @@ The Secure Enclave key's blob is a separate item, `cred-se` / `key`. cred stores
 - [zalando/go-keyring](https://github.com/zalando/go-keyring) — Cross-platform keyring
 - [go-yaml/yaml](https://github.com/go-yaml/yaml) — YAML parser
 - [golang.org/x/term](https://pkg.go.dev/golang.org/x/term) — Secure prompt input
+
+The Swift bridge for protected namespaces uses these system frameworks. They ship with macOS, but building the bridge needs Xcode:
+
+- CryptoKit — Secure Enclave key and ECDH
+- LocalAuthentication — Touch ID or login password prompt
+- Security — Keychain item for the key blob
 
 ## License
 
