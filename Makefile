@@ -8,17 +8,22 @@ GOVULNCHECK         := go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VE
 SWIFT_SRC  := internal/enclave/swift/bridge.swift
 SWIFT_DIR  := build/swift
 SWIFT_LIB  := $(SWIFT_DIR)/libcredenclave.a
-# The oldest macOS that cred supports (ADR-010). Without it, cgo objects and the final
-# link default to the macOS of the build machine. Keep it in sync with
-# .goreleaser.yml and README.md.
+# The oldest macOS that cred supports (ADR-010). Without it, cgo objects and
+# the final link default to the macOS of the build machine. Keep it in sync
+# with .goreleaser.yml and README.md.
 MACOS_MIN := 26.0
 
 # Passed through the environment, not a #cgo LDFLAGS directive: Go rejects the
 # section swiftc emits in objects named by a directive (see internal/enclave).
 # CGO_CFLAGS is part of Go's build cache key, so objects built for another
 # macOS version are not reused.
+# Go records CGO_LDFLAGS for every cgo package, runtime/cgo included, so the
+# final link gets the library twice and ld warns about it. The linker skips
+# the second copy, so only the warning is turned off. Passing the library
+# through -extldflags instead avoids the duplicate, but only works because Go
+# tolerates the failed link of internal/enclave's _cgo_.o.
 export CGO_CFLAGS  := -mmacosx-version-min=$(MACOS_MIN)
-export CGO_LDFLAGS := -mmacosx-version-min=$(MACOS_MIN) $(CURDIR)/$(SWIFT_LIB)
+export CGO_LDFLAGS := -mmacosx-version-min=$(MACOS_MIN) $(CURDIR)/$(SWIFT_LIB) -Wl,-no_warn_duplicate_libraries
 
 .PHONY: all build install clean test test-integration lint vulncheck fmt tidy swift help
 

@@ -11,7 +11,7 @@ builds:
       - CGO_ENABLED=1
       # Same as CGO_CFLAGS and CGO_LDFLAGS in the Makefile; keep MACOS_MIN in sync.
       - CGO_CFLAGS=-mmacosx-version-min=26.0
-      - CGO_LDFLAGS=-mmacosx-version-min=26.0 build/swift/libcredenclave.a
+      - CGO_LDFLAGS=-mmacosx-version-min=26.0 build/swift/libcredenclave.a -Wl,-no_warn_duplicate_libraries
     goos:
       - darwin
     goarch:
