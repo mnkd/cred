@@ -10,7 +10,8 @@ SWIFT_DIR  := build/swift
 SWIFT_LIB  := $(SWIFT_DIR)/libcredenclave.a
 # The oldest macOS that cred supports (ADR-010). Without it, cgo objects and
 # the final link default to the macOS of the build machine. Keep it in sync
-# with .goreleaser.yml (CGO flags and the cask's depends_on) and README.md.
+# with .goreleaser.yml (CGO flags and the cask's depends_on) and README.md,
+# and at or above the oldest macOS that the Go toolchain supports.
 MACOS_MIN := 26.0
 
 # Passed through the environment, not a #cgo LDFLAGS directive: Go rejects the
@@ -25,13 +26,21 @@ MACOS_MIN := 26.0
 export CGO_CFLAGS  := -mmacosx-version-min=$(MACOS_MIN)
 export CGO_LDFLAGS := -mmacosx-version-min=$(MACOS_MIN) $(CURDIR)/$(SWIFT_LIB) -Wl,-no_warn_duplicate_libraries
 
+# The library is arm64 only, so the Go build must target arm64 even when the
+# Go toolchain is x86_64 (run under Rosetta) or GOARCH is set in the shell.
+# Setting GOARCH alone would turn cgo off for that cross build, so CGO_ENABLED
+# is set too.
+export GOARCH      := arm64
+export CGO_ENABLED := 1
+
 .PHONY: all build install clean test test-integration lint vulncheck fmt tidy swift help
 
 all: build
 
 swift: $(SWIFT_LIB)
 
-$(SWIFT_LIB): $(SWIFT_SRC)
+# Depends on the Makefile so that a change to MACOS_MIN rebuilds the library.
+$(SWIFT_LIB): $(SWIFT_SRC) Makefile
 	mkdir -p $(SWIFT_DIR)
 	swiftc -parse-as-library -c -O -module-name CredEnclave \
 		-target arm64-apple-macos$(MACOS_MIN) \
