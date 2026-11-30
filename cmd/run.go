@@ -24,9 +24,6 @@ var (
 	noMasking bool
 )
 
-// getSecret is replaced in tests.
-var getSecret = keyring.Get
-
 var runCmd = &cobra.Command{
 	Use:   "run -- COMMAND [ARGS...]",
 	Short: "Run a command with credentials injected as environment variables",

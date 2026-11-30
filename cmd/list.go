@@ -55,7 +55,11 @@ Examples:
 				return nil
 			}
 
-			fmt.Fprintf(os.Stderr, "Namespace: %s\n\n", nsName)
+			protected := ""
+			if ns.Protected {
+				protected = " (protected)"
+			}
+			fmt.Fprintf(os.Stderr, "Namespace: %s%s\n\n", nsName, protected)
 			fmt.Fprintln(w, "KEY\tDESCRIPTION\tUPDATED")
 			keys := sortedKeyMetaKeys(ns.Keys)
 			for _, key := range keys {

@@ -36,7 +36,11 @@ var nsListCmd = &cobra.Command{
 			if ns.Description != "" {
 				desc = " - " + ns.Description
 			}
-			fmt.Fprintf(os.Stdout, "%s%s (%d keys)%s\n", marker, name, len(ns.Keys), desc)
+			protected := ""
+			if ns.Protected {
+				protected = ", protected"
+			}
+			fmt.Fprintf(os.Stdout, "%s%s (%d keys%s)%s\n", marker, name, len(ns.Keys), protected, desc)
 		}
 		return nil
 	},
@@ -93,6 +97,37 @@ var nsDefaultCmd = &cobra.Command{
 		}
 		fmt.Fprintf(os.Stderr, "✓ Default namespace set to %q\n", name)
 		return nil
+	},
+}
+
+var nsProtectCmd = &cobra.Command{
+	Use:   "protect NAME",
+	Short: "Encrypt a namespace's values with the Secure Enclave",
+	Long: `Encrypt every value of a namespace with a Secure Enclave key, so that
+reading them needs Touch ID or your login password. New values of the
+namespace are encrypted too.
+
+The first run creates the key. Encrypting asks for nothing; cred get and
+cred run then ask once per invocation. Running it again after an
+interruption skips values that are already encrypted.
+
+Protection cannot be turned off. To stop protecting a namespace, delete it,
+create it again, and register its values again.
+
+Requires a Mac with a Secure Enclave and a signed build of cred.
+
+Examples:
+  cred ns protect work`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if err := protectNamespace(cfg, args[0], os.Stderr); err != nil {
+			return err
+		}
+		return cfg.Save()
 	},
 }
 
@@ -165,5 +200,6 @@ func init() {
 	nsCmd.AddCommand(nsCreateCmd)
 	nsCmd.AddCommand(nsDefaultCmd)
 	nsCmd.AddCommand(nsDeleteCmd)
+	nsCmd.AddCommand(nsProtectCmd)
 	rootCmd.AddCommand(nsCmd)
 }

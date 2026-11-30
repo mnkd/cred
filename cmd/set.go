@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mnkd/cred/internal/config"
-	"github.com/mnkd/cred/internal/keyring"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -70,10 +69,12 @@ Examples:
 		}
 
 		ns := cfg.ActiveNamespace(namespace)
-		service := keyring.ServiceName(ns)
 
-		// Store in keyring
-		if err := keyring.Set(service, key, value); err != nil {
+		w, err := newSecretWriter(cfg, ns)
+		if err != nil {
+			return err
+		}
+		if err := w.Set(key, value); err != nil {
 			return fmt.Errorf("failed to store in keyring: %w", err)
 		}
 
