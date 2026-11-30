@@ -6,6 +6,10 @@
 //	cred-se-poc init-native        create the key and store it through the Security framework
 //	cred-se-poc put <name>         encrypt a random dummy value and store it
 //	cred-se-poc get <name>         decrypt with user presence and print the value
+//	cred-se-poc pubcheck           compare the public key derived from the blob (no prompt)
+//	cred-se-poc selftest           tamper and context tests with one authentication
+//	cred-se-poc run <name>... -- <command> [args]
+//	                               inject secrets into a command with one authentication
 //	cred-se-poc reset              delete everything this tool stored
 package main
 
@@ -22,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/zalando/go-keyring"
 )
@@ -67,15 +72,22 @@ func deriveKey(shared, salt []byte) ([]byte, error) {
 
 func loadKey() (storedKey, error) {
 	var k storedKey
-	if b, err := kcGet(service, nativeKeyAccount); err == nil {
+	b, err := kcGet(service, nativeKeyAccount)
+	if err == nil {
 		fmt.Fprintln(os.Stderr, "using the key stored through the Security framework")
 		return k, json.Unmarshal(b, &k)
+	}
+	// Fall back to the go-keyring key only when the native item does not
+	// exist. An item that exists but cannot be read means it was replaced or
+	// access was denied, and falling back would hide that (TH-07).
+	if !strings.Contains(err.Error(), "-25300") {
+		return k, fmt.Errorf("read the native key: %w", err)
 	}
 	s, err := keyring.Get(service, keyAccount)
 	if err != nil {
 		return k, fmt.Errorf("load key: %w", err)
 	}
-	b, err := base64.StdEncoding.DecodeString(s)
+	b, err = base64.StdEncoding.DecodeString(s)
 	if err != nil {
 		return k, fmt.Errorf("decode key: %w", err)
 	}
@@ -118,6 +130,12 @@ func cmdPut(name string) error {
 	k, err := loadKey()
 	if err != nil {
 		return err
+	}
+	// A key that works without user presence was not created by cred, so the
+	// stored key was replaced. POC_SKIP_PRESENCE_CHECK=1 turns this off to
+	// demonstrate the attack.
+	if os.Getenv("POC_SKIP_PRESENCE_CHECK") != "1" && !seRequiresPresence(k.Blob) {
+		return errors.New("the stored key works without user presence; refusing to encrypt with it")
 	}
 	sePub, err := ecdh.P256().NewPublicKey(k.Pub)
 	if err != nil {
@@ -214,7 +232,24 @@ func cmdReset() error {
 
 func main() {
 	var err error
+	if len(os.Args) >= 4 && os.Args[1] == "run" {
+		for i, a := range os.Args {
+			if a == "--" && i > 2 && i < len(os.Args)-1 {
+				err = cmdRun(os.Args[2:i], os.Args[i+1:])
+				break
+			}
+		}
+		if err == nil {
+			err = errors.New("usage: cred-se-poc run <name>... -- <command> [args]")
+		}
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "pubcheck":
+		err = cmdPubcheck()
+	case len(os.Args) == 2 && os.Args[1] == "selftest":
+		err = cmdSelftest()
 	case len(os.Args) == 2 && os.Args[1] == "init":
 		err = cmdInit()
 	case len(os.Args) == 2 && os.Args[1] == "init-native":
