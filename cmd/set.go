@@ -101,7 +101,13 @@ Examples:
 			return fmt.Errorf("failed to save config: %w", err)
 		}
 
-		fmt.Fprintf(os.Stderr, "✓ Stored %s in namespace %q\n", key, ns)
+		// Say when the value was encrypted, so a namespace that silently
+		// stopped being protected is noticed at the next write.
+		protected := ""
+		if w.Protected() {
+			protected = " (protected)"
+		}
+		fmt.Fprintf(os.Stderr, "✓ Stored %s in namespace %q%s\n", key, ns, protected)
 		return nil
 	},
 }

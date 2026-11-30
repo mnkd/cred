@@ -264,3 +264,25 @@ func TestDecryptRejectsMoveAcrossSeparator(t *testing.T) {
 		t.Fatalf("err = %v, want ErrDecrypt", err)
 	}
 }
+
+func TestConfirmKey(t *testing.T) {
+	e, k := newKey(t)
+	if err := protect.ConfirmKey(e, k, "protect namespace work"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Reasons) != 1 || e.Reasons[0] != "protect namespace work" {
+		t.Errorf("authenticated %q, want once with the reason", e.Reasons)
+	}
+
+	e.ECDHErr = errors.New("needs an application password")
+	if err := protect.ConfirmKey(e, k, "r"); !errors.Is(err, protect.ErrNotCredKey) {
+		t.Errorf("err = %v, want ErrNotCredKey", err)
+	}
+
+	e.ECDHErr = nil
+	e.AuthErr = errors.New("cancelled")
+	err := protect.ConfirmKey(e, k, "r")
+	if err == nil || errors.Is(err, protect.ErrNotCredKey) {
+		t.Errorf("err = %v, want the authentication error, not ErrNotCredKey", err)
+	}
+}

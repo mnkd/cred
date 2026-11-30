@@ -18,6 +18,7 @@ type Enclave struct {
 	Unavailable bool  // Available reports false
 	NoPresence  bool  // keys work without user presence
 	AuthErr     error // returned by Authenticate
+	ECDHErr     error // returned by ECDH of an authenticated session
 	ItemErr     error // returned by LoadKeyItem
 	Item        []byte
 
@@ -53,7 +54,7 @@ func (e *Enclave) Authenticate(reason string) (protect.Session, error) {
 	if e.AuthErr != nil {
 		return nil, e.AuthErr
 	}
-	return &session{}, nil
+	return &session{ecdhErr: e.ECDHErr}, nil
 }
 
 func (e *Enclave) LoadKeyItem() ([]byte, error) {
@@ -74,11 +75,17 @@ func (e *Enclave) StoreKeyItem(data []byte) error {
 	return nil
 }
 
-type session struct{ closed bool }
+type session struct {
+	closed  bool
+	ecdhErr error
+}
 
 func (s *session) ECDH(blob, peer []byte) ([]byte, error) {
 	if s.closed {
 		return nil, errors.New("session is closed")
+	}
+	if s.ecdhErr != nil {
+		return nil, s.ecdhErr
 	}
 	k, err := ecdh.P256().NewPrivateKey(blob)
 	if err != nil {

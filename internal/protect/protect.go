@@ -5,6 +5,9 @@
 package protect
 
 import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -41,6 +44,7 @@ var (
 	ErrKeyMissing     = errors.New("the Secure Enclave key is gone, so protected values cannot be recovered; delete each protected namespace with `cred namespace delete` (to delete the default namespace, first make another one the default with `cred namespace default`), create it again, and register its values again")
 	ErrKeyUnreadable  = errors.New("the Secure Enclave key cannot be read; it may have been replaced, or access was denied")
 	ErrNoPresence     = errors.New("the Secure Enclave key works without user presence, so cred did not create it; refusing to encrypt with it")
+	ErrNotCredKey     = errors.New("the Secure Enclave key does not work after you authenticated, so cred did not create it; refusing to encrypt with it")
 	ErrOtherKey       = errors.New("encrypted with another Secure Enclave key, so it cannot be recovered")
 	ErrUnknownVersion = errors.New("encrypted in a format this version of cred does not know")
 	ErrMalformed      = errors.New("the encrypted value is damaged")
@@ -90,6 +94,43 @@ func EncryptionKey(e Enclave, create bool) (Key, error) {
 		return Key{}, ErrNoPresence
 	}
 	return k, nil
+}
+
+// ConfirmKey asks the user once, with reason in the prompt, and checks that
+// the key works with that authentication and matches its public key.
+//
+// EncryptionKey's check only shows that the key fails without
+// authentication. A key that someone else put in the item can fail that way
+// too and still be usable without the user, for example one unlocked by a
+// password its creator knows. Such a key does not work with the user's
+// authentication, so this tells it apart from a key cred created.
+func ConfirmKey(e Enclave, k Key, reason string) error {
+	pub, err := ecdh.P256().NewPublicKey(k.pub)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrKeyUnreadable, err)
+	}
+	eph, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	want, err := eph.ECDH(pub)
+	if err != nil {
+		return err
+	}
+
+	s, err := e.Authenticate(reason)
+	if err != nil {
+		return fmt.Errorf("authentication failed: %w", err)
+	}
+	defer s.Close()
+	got, err := s.ECDH(k.blob, eph.PublicKey().Bytes())
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotCredKey, err)
+	}
+	if !bytes.Equal(got, want) {
+		return ErrNotCredKey
+	}
+	return nil
 }
 
 func createKey(e Enclave) (Key, error) {

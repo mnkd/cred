@@ -76,12 +76,13 @@ The commands below use the cred built by `setup.sh`.
 KIT="${XDG_CACHE_HOME:-$HOME/.cache}/cred-manual-check"
 ```
 
-- `protect-setup.sh` itself asks for nothing
-- `"$KIT/cred-dev" ns list` shows `cred-manual-check-protected (2 keys, protected)`
-- `"$KIT/cred-dev" doctor` shows both values as `(protected)` and `✓ Key: readable`, without a prompt
+- `protect-setup.sh` asks once, with `protect namespace cred-manual-check-protected`, when it protects the namespace. Its two `cred set` calls before that print no `(protected)`
+- `"$KIT/cred-dev" set DEMO_THIRD cred-manual-check-dummy-third -n cred-manual-check-protected` asks for nothing and prints `(protected)`
+- `"$KIT/cred-dev" ns list` shows `cred-manual-check-protected (3 keys, protected)`
+- `"$KIT/cred-dev" doctor` shows the values as `(protected)` and `✓ Key: readable`, without a prompt
 - `"$KIT/cred-dev" run -n cred-manual-check-protected -- env | grep DEMO_`
-  - One prompt, whose text includes `run env with DEMO_SECOND, DEMO_TOKEN`
-  - Both values are printed as `<concealed by cred>`
+  - One prompt, whose text includes `run env with DEMO_SECOND, DEMO_THIRD, DEMO_TOKEN`
+  - The three values are printed as `<concealed by cred>`
 - The same command, cancelling the prompt
   - An error ending with `command not started`, and no `DEMO_` line
 - `"$KIT/cred-dev" get DEMO_TOKEN -n cred-manual-check-protected`

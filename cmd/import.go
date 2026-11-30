@@ -108,6 +108,9 @@ Examples:
 			action = "Would import"
 		}
 		fmt.Fprintf(os.Stderr, "\n%s %d credential(s) to namespace %q", action, imported, ns)
+		if w != nil && w.Protected() {
+			fmt.Fprint(os.Stderr, " (protected)")
+		}
 		if skipped > 0 {
 			fmt.Fprintf(os.Stderr, " (%d skipped)", skipped)
 		}

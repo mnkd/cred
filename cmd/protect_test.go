@@ -79,8 +79,8 @@ func TestProtectNamespace(t *testing.T) {
 	if encrypted != 2 || skipped != 0 {
 		t.Errorf("encrypted %d, skipped %d; want 2 and 0", encrypted, skipped)
 	}
-	if len(e.Reasons) != 0 {
-		t.Errorf("protect asked the user %d times; encrypting needs no prompt", len(e.Reasons))
+	if len(e.Reasons) != 1 || e.Reasons[0] != "protect namespace work" {
+		t.Errorf("authenticated %q, want once to confirm the key", e.Reasons)
 	}
 
 	for _, k := range []string{"A", "B"} {
@@ -146,6 +146,35 @@ func TestProtectNamespaceErrors(t *testing.T) {
 			cfg := testConfig(map[string][]string{"work": {"A"}})
 
 			_, _, err := protectNamespace(cfg, tt.ns, io.Discard)
+			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if items["cred:work/A"] != "value-a" || cfg.Namespaces["work"].Protected {
+				t.Error("the namespace was changed")
+			}
+		})
+	}
+}
+
+// A key that passes the silent probe but does not work after the user
+// authenticated is not cred's key, e.g. one that someone planted.
+func TestProtectNamespaceRejectsKeyThatFailsAfterAuthentication(t *testing.T) {
+	tests := []struct {
+		name    string
+		enclave *protecttest.Enclave
+		wantErr error
+	}{
+		{"key does not work with the authentication", &protecttest.Enclave{ECDHErr: errors.New("needs an application password")}, protect.ErrNotCredKey},
+		{"authentication cancelled", &protecttest.Enclave{AuthErr: errors.New("cancelled")}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			items := map[string]string{"cred:work/A": "value-a"}
+			stubStore(t, items)
+			stubEnclave(t, tt.enclave)
+			cfg := testConfig(map[string][]string{"work": {"A"}})
+
+			_, _, err := protectNamespace(cfg, "work", io.Discard)
 			if err == nil || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
 				t.Fatalf("err = %v, want %v", err, tt.wantErr)
 			}
@@ -331,10 +360,68 @@ func TestSecretWriterSkipsUnreadableValues(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, want error = %v", err, tt.wantErr)
 			}
-			if err == nil && (w.key != nil) != tt.wantEnc {
-				t.Errorf("encrypts = %v, want %v", w.key != nil, tt.wantEnc)
+			if err == nil && w.Protected() != tt.wantEnc {
+				t.Errorf("encrypts = %v, want %v", w.Protected(), tt.wantEnc)
 			}
 		})
+	}
+}
+
+// The namespace counts as protected if any value is an envelope, so a
+// plaintext item that sorts first does not make new values plaintext.
+func TestSecretWriterAnyEnvelopeProtects(t *testing.T) {
+	e := &protecttest.Enclave{}
+	k, err := protect.EncryptionKey(e, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := protect.Seal(k, "work", "TOKEN", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]string{"cred:work/AAA": "planted-plaintext", "cred:work/TOKEN": envelope}
+	stubStore(t, items)
+	stubEnclave(t, e)
+	cfg := testConfig(map[string][]string{"work": {"AAA", "TOKEN"}}) // the mark is removed
+
+	w, err := newSecretWriter(cfg, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.Protected() {
+		t.Fatal("the writer does not encrypt although the namespace holds an envelope")
+	}
+}
+
+// A key item that was replaced after protect must not receive new values.
+func TestSecretWriterRejectsKeyOtherThanTheEnvelopes(t *testing.T) {
+	old := &protecttest.Enclave{}
+	ok, err := protect.EncryptionKey(old, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := protect.Seal(ok, "work", "TOKEN", "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := map[string]string{"cred:work/TOKEN": envelope}
+	stubStore(t, items)
+	swapped := &protecttest.Enclave{}
+	if _, err := protect.EncryptionKey(swapped, true); err != nil {
+		t.Fatal(err)
+	}
+	stubEnclave(t, swapped)
+	cfg := testConfig(map[string][]string{"work": {"TOKEN"}})
+	ns := cfg.Namespaces["work"]
+	ns.Protected = true
+	cfg.Namespaces["work"] = ns
+
+	_, err = newSecretWriter(cfg, "work")
+	if !errors.Is(err, protect.ErrOtherKey) {
+		t.Fatalf("err = %v, want ErrOtherKey", err)
+	}
+	if !strings.Contains(err.Error(), "work/TOKEN") {
+		t.Errorf("err = %v, want it to name work/TOKEN", err)
 	}
 }
 

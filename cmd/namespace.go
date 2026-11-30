@@ -107,9 +107,10 @@ var nsProtectCmd = &cobra.Command{
 reading them needs Touch ID or your login password. New values of the
 namespace are encrypted too.
 
-The first run creates the key. Encrypting asks for nothing; cred get and
-cred run then ask once per invocation. Running it again after an
-interruption skips values that are already encrypted.
+The first run creates the key. It asks once, to confirm the key before any
+value is encrypted with it; cred get and cred run then ask once per
+invocation. Running it again after an interruption skips values that are
+already encrypted.
 
 Protection cannot be turned off. To stop protecting a namespace, delete it,
 create it again, and register its values again.

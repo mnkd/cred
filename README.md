@@ -347,8 +347,8 @@ cred get NOTION_TOKEN -n work               # Asks once, then prints the value
 cred run -n work -- npx @notionhq/notion-mcp-server   # Asks once for the whole run
 ```
 
-- `cred ns protect` creates the key on its first run and encrypts every value of the namespace. It asks for nothing
-- New values of a protected namespace are encrypted too, by `cred set` and `cred import`, without a prompt
+- `cred ns protect` creates the key on its first run and encrypts every value of the namespace. It asks once, to confirm that the key is cred's before trusting it
+- New values of a protected namespace are encrypted too, by `cred set` and `cred import`, without a prompt. Their message ends with `(protected)`; if it does not for a namespace you protected, the value was stored as plaintext
 - `cred get` and `cred run` ask once per invocation, also when the values come from several namespaces
   - The prompt names the command and the keys, e.g. `run npx with NOTION_TOKEN`
   - If you cancel it, the command is not started
@@ -425,7 +425,7 @@ namespaces:
       AWS_ACCESS_KEY_ID: {}
 ```
 
-`protected: true` decides how new values are written. Reading does not depend on it: an encrypted value is decrypted either way, and a namespace that holds an encrypted value stays protected even if the line is removed.
+`protected: true` decides how new values are written. Reading does not depend on it: an encrypted value is decrypted either way, and a namespace that holds an encrypted value stays protected even if the line is removed. This relies on the keys listed here: if a namespace's keys are removed from this file as well, cred no longer sees its encrypted values and stores new ones as plaintext.
 
 ## Testing
 
