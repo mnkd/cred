@@ -26,6 +26,7 @@ Support only Apple silicon Macs running macOS 26 or later (option 2).
 
 - Releases build `darwin/arm64` only, and the Swift bridge is built for `arm64` only
 - `MACOS_MIN` in the Makefile is `26.0`. It is cred's own minimum, not derived from Go, and `.goreleaser.yml` and `README.md` follow it
+- The Homebrew cask declares the same minimum with `depends_on macos: :tahoe`, and `depends_on arch: :arm64`, which GoReleaser writes when only `arm64` is built
 
 Revisit this decision if any of these happens:
 
@@ -35,7 +36,7 @@ Revisit this decision if any of these happens:
 ## Consequences
 
 - Macs on macOS 15 or earlier, and Intel Macs, cannot run new releases. Versions already installed keep working
-- The Homebrew cask does not declare a minimum macOS, so `brew install` on an older system succeeds, and cred then fails to launch
+- `brew install` refuses older systems instead of installing a binary that fails to launch
 - The Swift bridge can use macOS 26 APIs without `@available` checks
 - A new Go toolchain no longer changes cred's minimum, so `MACOS_MIN` does not need checking when Go is updated
 - This refines ADR-009's consequence: the minimum is set by this decision, and the bridge may use only APIs available on it
