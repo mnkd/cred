@@ -338,22 +338,35 @@ cred ns protect work
 
 Without protection, any process running as you can read a value without asking you: `cred get` prints it, and `security find-generic-password -w` reads the keychain item directly. An AI agent runs commands as you, so it can do either on its own. A protected namespace closes that: its values are encrypted with a Secure Enclave key that needs Touch ID or your login password for every use.
 
+![How cred reads a protected value: the AI client starts cred run, which reads the envelope and the key blob from the keychain, asks you once, runs ECDH in the Secure Enclave, and passes the values to the MCP server. An agent that reads the keychain directly gets only the envelope, and cred get prompts you; the environment of a running MCP server is not protected.](docs/images/protected-namespace.svg)
+
 ```bash
 cred ns create work
-cred set NOTION_TOKEN -n work
+cred set ACME_API_KEY -n work
 cred ns protect work
 
-cred get NOTION_TOKEN -n work               # Asks once, then prints the value
-cred run -n work -- npx @notionhq/notion-mcp-server   # Asks once for the whole run
+cred get ACME_API_KEY -n work    # Asks once, then prints the value
+cred run -n work -- acme-mcp     # Asks once for the whole run
 ```
 
 - `cred ns protect` creates the key on its first run and encrypts every value of the namespace. It asks once, to confirm that the key is cred's before trusting it
 - New values of a protected namespace are encrypted too, by `cred set` and `cred import`, without a prompt. Their message ends with `(protected)`; if it does not for a namespace you protected, the value was stored as plaintext
 - `cred get` and `cred run` ask once per invocation, also when the values come from several namespaces
-  - The prompt names the command and the keys, e.g. `run npx with NOTION_TOKEN`
+  - The prompt names the command and the keys, e.g. `run acme-mcp with ACME_API_KEY`
   - If you cancel it, the command is not started
-  - An MCP server wrapped with `cred run` asks every time its client starts it
+  - No approval is reused: each invocation asks again, even right after another one
 - Protection cannot be turned off. To stop protecting a namespace, delete it with `cred ns delete`, create it again, and register its values again
+
+With MCP servers:
+
+- An MCP server wrapped with `cred run` asks when its client starts it, not when a tool is called
+  - Using its tools again in the same session asks for nothing: the server keeps the values it got at start
+  - It asks again when the server starts again, for example in a new session or after the app restarts
+  - Whether switching sessions restarts servers depends on the client
+- Each server is a separate `cred run`, so each asks once, even when they read the same namespace
+  - Claude Code starts every enabled MCP server when a session starts; the desktop app starts them with the first message
+  - So a session that uses two servers with protected values shows two prompts, one after the other
+  - A server that gets only values of namespaces that are not protected asks for nothing
 
 What is and is not protected:
 

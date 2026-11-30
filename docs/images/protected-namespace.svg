@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <title>How cred uses the keychain and the Secure Enclave for a protected namespace</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #334155; stroke-width: 1.5; }
+      .title { font-size: 15px; font-weight: 600; fill: #0f172a; }
+      .text { font-size: 12.5px; fill: #334155; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; fill: #0f172a; }
+      .label { font-size: 12.5px; fill: #0f172a; }
+      .num { font-size: 12.5px; font-weight: 700; fill: #1d4ed8; }
+      .flow { stroke: #334155; stroke-width: 1.8; fill: none; }
+      .attack { stroke: #c2410c; stroke-width: 1.6; stroke-dasharray: 6 4; fill: none; }
+      .attack-label { font-size: 12px; fill: #c2410c; }
+      .ok { font-size: 12px; font-weight: 600; fill: #15803d; }
+      .warn { font-size: 12px; font-weight: 600; fill: #b45309; }
+    </style>
+  </defs>
+
+  <!-- Background, so the diagram reads the same in light and dark themes -->
+  <rect x="0" y="0" width="1000" height="640" rx="14" fill="#f8fafc"/>
+
+  <!-- You -->
+  <rect class="box" x="400" y="20" width="200" height="58" rx="10" stroke-width="2"/>
+  <text class="title" x="500" y="44" text-anchor="middle">You</text>
+  <text class="text" x="500" y="64" text-anchor="middle">Touch ID or login password</text>
+
+  <!-- AI agent / MCP client -->
+  <rect class="box" x="30" y="150" width="250" height="96" rx="10"/>
+  <text class="title" x="155" y="176" text-anchor="middle">AI agent / MCP client</text>
+  <text class="text" x="155" y="198" text-anchor="middle">Claude Code, Codex, …</text>
+  <text class="text" x="155" y="218" text-anchor="middle">runs commands as you</text>
+
+  <!-- cred -->
+  <rect class="box" x="400" y="150" width="200" height="132" rx="10" stroke="#1d4ed8" stroke-width="2.5"/>
+  <text class="title" x="500" y="176" text-anchor="middle">cred run / cred get</text>
+  <text class="text" x="500" y="200" text-anchor="middle">reads the envelopes</text>
+  <text class="text" x="500" y="220" text-anchor="middle">asks you once</text>
+  <text class="text" x="500" y="240" text-anchor="middle">decrypts in memory</text>
+  <text class="text" x="500" y="260" text-anchor="middle">(AES-256-GCM)</text>
+
+  <!-- Keychain -->
+  <rect class="box" x="710" y="112" width="270" height="206" rx="10"/>
+  <text class="title" x="845" y="138" text-anchor="middle">Keychain (login)</text>
+  <rect x="725" y="150" width="240" height="74" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text class="mono" x="737" y="172">cred:work / ACME_API_KEY</text>
+  <text class="mono" x="737" y="194">cred-se:v1:eyJr…</text>
+  <text class="text" x="737" y="214" font-size="11">encrypted value (envelope)</text>
+  <rect x="725" y="234" width="240" height="74" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text class="mono" x="737" y="256">cred-se / key</text>
+  <text class="text" x="737" y="278" font-size="11">key blob: usable only by</text>
+  <text class="text" x="737" y="296" font-size="11">this Mac's Secure Enclave</text>
+
+  <!-- Secure Enclave -->
+  <rect class="box" x="710" y="410" width="270" height="112" rx="10" stroke-width="2"/>
+  <text class="title" x="845" y="438" text-anchor="middle">Secure Enclave</text>
+  <text class="text" x="845" y="462" text-anchor="middle">private key never leaves the chip</text>
+  <text class="text" x="845" y="482" text-anchor="middle">ECDH only after Touch ID</text>
+  <text class="text" x="845" y="502" text-anchor="middle">or the login password</text>
+
+  <!-- MCP server -->
+  <rect class="box" x="30" y="410" width="250" height="112" rx="10"/>
+  <text class="title" x="155" y="438" text-anchor="middle">MCP server</text>
+  <text class="text" x="155" y="460" text-anchor="middle">child process of cred run</text>
+  <text class="mono" x="155" y="482" text-anchor="middle">ACME_API_KEY=acme_…</text>
+  <text class="text" x="155" y="502" text-anchor="middle">output masked by cred</text>
+
+  <!-- ① client starts cred -->
+  <path class="flow" d="M280,200 L398,200" marker-end="url(#arrow)"/>
+  <text class="num" x="292" y="190">①</text>
+  <text class="label" x="308" y="190">starts</text>
+
+  <!-- ② cred reads keychain -->
+  <path class="flow" d="M600,200 L708,200" marker-end="url(#arrow)"/>
+  <text class="num" x="608" y="190">②</text>
+  <text class="label" x="624" y="190">read</text>
+  <text class="text" x="608" y="220" font-size="11">no prompt</text>
+
+  <!-- ③ cred asks you -->
+  <path class="flow" d="M500,150 L500,80" marker-end="url(#arrow)"/>
+  <text class="label" x="490" y="126" text-anchor="end"><tspan class="num">③</tspan> one prompt per run</text>
+
+  <!-- ④ ECDH with the Secure Enclave -->
+  <path class="flow" d="M570,282 L708,446" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="num" x="652" y="346">④</text>
+  <text class="label" x="668" y="346">ECDH with the blob</text>
+  <text class="label" x="668" y="364">→ key to decrypt</text>
+
+  <!-- ⑤ values to the MCP server -->
+  <path class="flow" d="M430,282 L282,446" marker-end="url(#arrow)"/>
+  <text class="num" x="362" y="384">⑤</text>
+  <text class="label" x="378" y="384">values as</text>
+  <text class="label" x="378" y="402">environment variables</text>
+
+  <!-- stdio between client and server -->
+  <path d="M155,246 L155,408" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="text" x="163" y="332" fill="#64748b">stdio</text>
+
+  <!-- Attack a: read the keychain item directly -->
+  <path class="attack" d="M250,150 L250,96 L845,96 L845,110" marker-end="url(#arrow-red)"/>
+  <text class="attack-label" x="618" y="64">security find-generic-password -w</text>
+  <text class="ok" x="618" y="84" font-size="11">✕ gets only the envelope</text>
+
+  <!-- Attack b: cred get -->
+  <path class="attack" d="M280,232 L398,232" marker-end="url(#arrow-red)"/>
+  <text class="attack-label" x="292" y="252">cred get</text>
+  <text class="ok" x="292" y="268" font-size="11">✕ prompts you</text>
+
+  <!-- Attack c: read the server's environment -->
+  <path class="attack" d="M60,246 L60,408" marker-end="url(#arrow-red)"/>
+  <text class="attack-label" x="68" y="300">ps eww</text>
+  <text class="warn" x="68" y="316" font-size="11">⚠ readable</text>
+  <text class="warn" x="68" y="330" font-size="11">after injection</text>
+
+  <!-- Legend -->
+  <line x1="40" y1="580" x2="80" y2="580" class="flow"/>
+  <text class="label" x="90" y="584">cred's flow for a protected value</text>
+  <line x1="340" y1="580" x2="380" y2="580" class="attack"/>
+  <text class="label" x="390" y="584">what an agent can try on its own</text>
+  <text class="ok" x="640" y="584">✕ blocked</text>
+  <text class="warn" x="720" y="584">⚠ not protected</text>
+  <text class="text" x="40" y="612" font-size="11.5">Each cred run asks again; nothing is reused. An MCP server asks when it starts, and keeps its values while it runs.</text>
+</svg>
