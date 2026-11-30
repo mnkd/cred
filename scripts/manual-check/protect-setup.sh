@@ -20,13 +20,15 @@ if security find-generic-password -s cred-se -a key >/dev/null 2>&1; then
 	echo "a Secure Enclave key item (service cred-se) exists already; not touching it" >&2
 	exit 1
 fi
+# cleanup.sh removes the key item only while this file exists. It is created
+# before the key, so a run that fails after creating the key is cleaned up
+# too; README.md removes it together with the key item.
+touch "$KIT/created-key-item"
 
 "$KIT/cred-dev" ns create "$NS" -d "cred manual check (dummy values)"
 "$KIT/cred-dev" set DEMO_TOKEN cred-manual-check-dummy-token -n "$NS"
 "$KIT/cred-dev" set DEMO_SECOND cred-manual-check-dummy-second -n "$NS"
 "$KIT/cred-dev" ns protect "$NS"
-# cleanup.sh removes the key item only when this file exists.
-touch "$KIT/created-key-item"
 
 cat <<MSG
 

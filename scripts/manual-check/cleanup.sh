@@ -7,8 +7,8 @@ security delete-generic-password -s cred:cred-manual-check -a DEMO_TOKEN >/dev/n
 if [ -x "$KIT/cred-dev" ] && "$KIT/cred-dev" ns list 2>/dev/null | grep -q " $NS "; then
 	"$KIT/cred-dev" ns delete "$NS" --force
 fi
-# Only the key item that protect-setup.sh created; another one may protect
-# real values.
+# Only the key item that protect-setup.sh created, while README.md has not
+# deleted it yet; another one may protect real values.
 if [ -f "$KIT/created-key-item" ]; then
 	security delete-generic-password -s cred-se -a key >/dev/null 2>&1 && echo "removed the Secure Enclave key item"
 fi

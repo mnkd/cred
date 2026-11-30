@@ -92,8 +92,10 @@ KIT="${XDG_CACHE_HOME:-$HOME/.cache}/cred-manual-check"
 - Last, delete the key item and run the same `cred run` again
 
   ```bash
-  security delete-generic-password -s cred-se -a key
+  security delete-generic-password -s cred-se -a key && rm -f "$KIT/created-key-item"
   ```
+
+  - The second command tells `cleanup.sh` that the key item is gone, so it does not delete one that another cred creates later
 
   - An error that says the Secure Enclave key is gone, with no prompt
 
