@@ -61,7 +61,7 @@ cred never falls back to plaintext or to another key.
 | Situation | Behavior |
 | --- | --- |
 | Prompt cancelled or failed | Error, the command is not started |
-| No Secure Enclave (an Intel Mac without T2), or no GUI session | Error for protected values. Namespaces that are not protected work |
+| The Secure Enclave is not available, or no GUI session | Error for protected values. Namespaces that are not protected work |
 | The key item is missing while envelopes exist | Error that says the key is gone, the protected values cannot be recovered, and how to register them again |
 | The key item exists but cannot be read | Error that says the key may have been replaced or access was denied. No fallback |
 | The key works without user presence | `set`, `import` and `protect` refuse to encrypt with it |
@@ -126,12 +126,12 @@ cred never falls back to plaintext or to another key.
 
 ### Build
 
-- `make swift` builds `internal/enclave/swift/` into `build/swift/<arch>/libcredenclave.a` with `swiftc -parse-as-library -c` and `ar`, for the host architecture
-  - `make build`, `make test`, `make lint` and `make vulncheck` depend on it and set `CGO_LDFLAGS=-L.../build/swift/<arch> -lcredenclave`
+- `make swift` builds `internal/enclave/swift/` into `build/swift/libcredenclave.a` with `swiftc -parse-as-library -c` and `ar`, for `arm64` only (ADR-010)
+  - `make build`, `make test`, `make lint` and `make vulncheck` depend on it, and the Makefile passes the library to the linker through `CGO_LDFLAGS`
   - The library is passed through `CGO_LDFLAGS`, not a `#cgo LDFLAGS` directive (ADR-009)
-- The `swiftc` deployment target is the oldest macOS that Go itself supports, so the bridge does not raise the minimum. Check it against the Go version in `go.mod` when implementing
+- The `swiftc` deployment target is `MACOS_MIN` in the Makefile, cred's own minimum (ADR-010)
 - CI (`ci.yml`, `govulncheck.yml`): run through the Makefile targets instead of plain `go` commands
-- GoReleaser: a `before` hook builds the library for `arm64` and `x86_64`; each build sets `CGO_LDFLAGS` for its architecture
+- GoReleaser: a `before` hook runs `make swift`, and the build sets `CGO_LDFLAGS` to the library
 - `poc/secure-enclave/` is removed in the second pull request
 
 ## Tests

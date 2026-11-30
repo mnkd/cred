@@ -36,7 +36,8 @@ Revisit this decision if any of these happens:
 ## Consequences
 
 - Macs on macOS 15 or earlier, and Intel Macs, cannot run new releases. Versions already installed keep working
+- On those Macs, `brew upgrade` reports an error for cred on every run once a release requires macOS 26, and exits with a failure. Users can keep the installed version and ignore the error, or uninstall cred
 - `brew install` refuses older systems instead of installing a binary that fails to launch
 - The Swift bridge can use macOS 26 APIs without `@available` checks
-- A new Go toolchain no longer changes cred's minimum, so `MACOS_MIN` does not need checking when Go is updated
+- A new Go toolchain no longer lowers or raises cred's minimum by itself. `MACOS_MIN` must still be at or above the oldest macOS that the Go version in use supports, so check it when Go is updated
 - This refines ADR-009's consequence: the minimum is set by this decision, and the bridge may use only APIs available on it
