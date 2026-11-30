@@ -20,3 +20,6 @@ cred
 
 # Handoff (作業用)
 HANDOFF.md
+
+# Swift bridge build output
+/build/

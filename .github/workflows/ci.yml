@@ -22,11 +22,13 @@ jobs:
           # later release can still end up on different patch releases.
           go-version: stable
 
+      # The Makefile builds the Swift bridge and sets CGO_LDFLAGS for it, so
+      # plain `go build` no longer links (see internal/enclave).
       - name: Build
-        run: go build ./...
+        run: make build
 
       - name: Test
-        run: go test ./...
+        run: make test
 
       - name: Vet
-        run: go vet ./...
+        run: make lint
