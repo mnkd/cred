@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by ADR-008. Release builds are signed with a Developer ID and notarized (plan 022), and ADR-008 depends on the signature.
 
 ## Context
 
