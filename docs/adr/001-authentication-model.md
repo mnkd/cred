@@ -21,7 +21,7 @@ Execution outside local environments (CI, shared servers, etc.) is not targeted.
 
 cred does not implement its own authentication mechanism; it delegates to the OS keyring's authentication.
 
-- macOS Keychain: Protected by the user's login password. The OS displays an access permission dialog on first access
+- macOS Keychain: Protected by the user's login password. Once the keychain is unlocked, any process running as the user can read an item without a dialog, e.g. with `security find-generic-password -w`
 - Linux Secret Service: Protected by the user session (login)
 - Windows Credential Manager: Protected by Windows login
 
