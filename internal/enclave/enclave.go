@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"unsafe"
 
 	"github.com/mnkd/cred/internal/protect"
@@ -93,7 +94,9 @@ func (Device) Authenticate(reason string) (protect.Session, error) {
 	var e *C.char
 	h := C.cred_enclave_auth_open(cr, &e)
 	if h == nil {
-		return nil, takeError(e)
+		// LocalAuthentication's messages end with a period ("Authentication
+		// canceled."), which reads badly inside cred's own error message.
+		return nil, errors.New(strings.TrimSuffix(takeError(e).Error(), "."))
 	}
 	return &session{handle: h}, nil
 }
