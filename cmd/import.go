@@ -7,7 +7,6 @@ import (
 
 	"github.com/mnkd/cred/internal/config"
 	"github.com/mnkd/cred/internal/env"
-	"github.com/mnkd/cred/internal/keyring"
 	"github.com/spf13/cobra"
 )
 
@@ -53,7 +52,12 @@ Examples:
 		}
 
 		ns := cfg.ActiveNamespace(namespace)
-		service := keyring.ServiceName(ns)
+		var w *secretWriter
+		if !importDryRun {
+			if w, err = newSecretWriter(cfg, ns); err != nil {
+				return err
+			}
+		}
 		now := time.Now().UTC().Format(time.RFC3339)
 
 		imported := 0
@@ -78,7 +82,7 @@ Examples:
 			}
 
 			// Store in keyring
-			if err := keyring.Set(service, entry.Key, entry.Value); err != nil {
+			if err := w.Set(entry.Key, entry.Value); err != nil {
 				fmt.Fprintf(os.Stderr, "  error: %s: %v\n", entry.Key, err)
 				continue
 			}
@@ -104,6 +108,9 @@ Examples:
 			action = "Would import"
 		}
 		fmt.Fprintf(os.Stderr, "\n%s %d credential(s) to namespace %q", action, imported, ns)
+		if w != nil && w.Protected() {
+			fmt.Fprint(os.Stderr, " (protected)")
+		}
 		if skipped > 0 {
 			fmt.Fprintf(os.Stderr, " (%d skipped)", skipped)
 		}

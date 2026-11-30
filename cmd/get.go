@@ -18,6 +18,9 @@ var getCmd = &cobra.Command{
 The value is printed without a trailing newline, making it safe for
 command substitution and piping.
 
+A value of a protected namespace (see cred namespace protect) asks for
+Touch ID or your login password first.
+
 Examples:
   cred get OPENAI_API_KEY                                    # Print to stdout
   cred get DB_PASSWORD -n production                         # From namespace
@@ -26,6 +29,8 @@ Examples:
   cred get OPENAI_API_KEY | xclip                            # Copy to clipboard (Linux)
   curl -H "Authorization: Bearer $(cred get TOKEN)" URL      # Use in curl`,
 	Args: cobra.ExactArgs(1),
+	// An error here is about the value, not about how the command was used.
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		key := args[0]
 
@@ -35,14 +40,13 @@ Examples:
 		}
 
 		ns := cfg.ActiveNamespace(namespace)
-		service := keyring.ServiceName(ns)
 
-		value, err := keyring.Get(service, key)
+		value, err := readSecret(ns, key)
 		if err != nil {
 			if errors.Is(err, keyring.ErrNotFound) {
 				return fmt.Errorf("credential %q not found in namespace %q", key, ns)
 			}
-			return fmt.Errorf("failed to retrieve from keyring: %w", err)
+			return fmt.Errorf("failed to retrieve %s: %w", key, err)
 		}
 
 		// No trailing newline (safe for $() substitution)

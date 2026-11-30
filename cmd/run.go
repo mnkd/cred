@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/mnkd/cred/internal/env"
 	"github.com/mnkd/cred/internal/keyring"
 	"github.com/mnkd/cred/internal/mask"
+	"github.com/mnkd/cred/internal/protect"
 	"github.com/mnkd/cred/internal/ref"
 	"github.com/spf13/cobra"
 )
@@ -23,9 +25,6 @@ var (
 	envFiles  []string
 	noMasking bool
 )
-
-// getSecret is replaced in tests.
-var getSecret = keyring.Get
 
 var runCmd = &cobra.Command{
 	Use:   "run -- COMMAND [ARGS...]",
@@ -45,6 +44,10 @@ used (then the default namespace is injected).
 Precedence (later wins): inherited environment, namespace injection,
 --env-file in the order given. References are resolved after merging.
 If any reference cannot be resolved, the command is not started.
+
+Protected namespaces (see cred namespace protect): their values are
+decrypted after merging, with one prompt for Touch ID or your login password
+for the whole run. If the prompt is cancelled, the command is not started.
 
 Masking: secrets read from the keyring are replaced with
 <concealed by cred> in the command's stdout and stderr. Secrets shorter than
@@ -81,6 +84,7 @@ Examples:
 
 		prepared, err := buildRunEnv(runEnvInput{
 			Environ:           os.Environ(),
+			Command:           args[0],
 			Namespace:         ns,
 			NamespaceKeys:     keys,
 			NamespaceExplicit: namespace != "",
@@ -118,6 +122,7 @@ Examples:
 // runEnvInput holds everything buildRunEnv needs to assemble the environment.
 type runEnvInput struct {
 	Environ           []string // inherited environment
+	Command           string   // the command, named in the prompt for protected values
 	Namespace         string   // namespace for bulk injection
 	NamespaceKeys     []string // sorted keys registered in Namespace
 	NamespaceExplicit bool     // -n was given
@@ -130,8 +135,22 @@ type runEnv struct {
 	Secrets []string // every value read from the keyring, unfiltered
 }
 
+// envelopes records where each envelope read from the keyring was stored,
+// so it can be decrypted after merging. An inherited variable that only
+// looks like an envelope is not recorded and stays as it is.
+type envelopes map[string]protect.Item
+
+func (o envelopes) read(ns, key string) (string, error) {
+	v, err := getSecret(keyring.ServiceName(ns), key)
+	if err == nil && protect.IsEnvelope(v) {
+		o[v] = protect.Item{Namespace: ns, Key: key, Value: v}
+	}
+	return v, err
+}
+
 // buildRunEnv merges the inherited environment, namespace injection and
-// env files (later wins), then resolves cred:// references once.
+// env files (later wins), then resolves cred:// references once. Protected
+// values are decrypted last, with one authentication for all of them.
 // Messages go to stderr; secret values are never written.
 func buildRunEnv(in runEnvInput, stderr io.Writer) (runEnv, error) {
 	var fileEntries []env.Entry
@@ -144,6 +163,7 @@ func buildRunEnv(in runEnvInput, stderr io.Writer) (runEnv, error) {
 	}
 
 	environ := append([]string(nil), in.Environ...)
+	read := envelopes{}
 
 	// Without -n, references or env files mean the caller chose exactly what
 	// to pass, so the default namespace is not injected wholesale.
@@ -151,7 +171,7 @@ func buildRunEnv(in runEnvInput, stderr io.Writer) (runEnv, error) {
 	var nsSecrets []string
 	if injectNS {
 		var err error
-		environ, nsSecrets, err = injectNamespace(environ, in.Namespace, in.NamespaceKeys, stderr)
+		environ, nsSecrets, err = injectNamespace(environ, in.Namespace, in.NamespaceKeys, read, stderr)
 		if err != nil {
 			return runEnv{}, err
 		}
@@ -161,8 +181,12 @@ func buildRunEnv(in runEnvInput, stderr io.Writer) (runEnv, error) {
 		environ = setEnv(environ, e.Key, e.Value)
 	}
 
-	environ, refSecrets, err := resolveReferences(environ, stderr)
+	environ, refSecrets, err := resolveReferences(environ, read, stderr)
 	if err != nil {
+		return runEnv{}, err
+	}
+	secrets := append(nsSecrets, refSecrets...)
+	if environ, secrets, err = decryptEnviron(environ, secrets, read, in.Command); err != nil {
 		return runEnv{}, err
 	}
 
@@ -174,7 +198,66 @@ func buildRunEnv(in runEnvInput, stderr io.Writer) (runEnv, error) {
 	if len(refSecrets) > 0 {
 		fmt.Fprintf(stderr, "→ Resolved %d reference(s)\n", len(refSecrets))
 	}
-	return runEnv{Environ: environ, Secrets: append(nsSecrets, refSecrets...)}, nil
+	return runEnv{Environ: environ, Secrets: secrets}, nil
+}
+
+// decryptEnviron replaces every envelope in environ and secrets with its
+// value. The envelopes are decrypted with one authentication, in the order
+// their variables appear; an envelope whose variable was overridden later is
+// not needed and not decrypted.
+func decryptEnviron(environ, secrets []string, read envelopes, command string) ([]string, []string, error) {
+	var items []protect.Item
+	seen := map[string]bool{}
+	for _, entry := range environ {
+		_, v, _ := strings.Cut(entry, "=")
+		if it, ok := read[v]; ok && !seen[v] {
+			seen[v] = true
+			items = append(items, it)
+		}
+	}
+	if len(items) == 0 {
+		return environ, secrets, nil
+	}
+
+	keys := make([]string, len(items))
+	for i, it := range items {
+		keys[i] = it.Key
+	}
+	values, err := protect.Decrypt(newEnclave(), runReason(command, keys), items)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w; command not started", err)
+	}
+	plain := make(map[string]string, len(items))
+	for i, it := range items {
+		plain[it.Value] = values[i]
+	}
+
+	for i, entry := range environ {
+		name, v, _ := strings.Cut(entry, "=")
+		if p, ok := plain[v]; ok {
+			environ[i] = name + "=" + p
+		}
+	}
+	var out []string
+	for _, s := range secrets {
+		if p, ok := plain[s]; ok {
+			out = append(out, p)
+		} else if !protect.IsEnvelope(s) {
+			out = append(out, s)
+		}
+	}
+	return environ, out, nil
+}
+
+// runReason is the prompt's reason for cred run: the command and the keys
+// it gets. macOS shows it after "cred is trying to".
+func runReason(command string, keys []string) string {
+	const shown = 3
+	list := strings.Join(keys, ", ")
+	if len(keys) > shown {
+		list = fmt.Sprintf("%s and %d more", strings.Join(keys[:shown], ", "), len(keys)-shown)
+	}
+	return fmt.Sprintf("run %s with %s", filepath.Base(command), list)
 }
 
 func hasReference(environ []string) bool {
@@ -187,15 +270,14 @@ func hasReference(environ []string) bool {
 }
 
 // injectNamespace sets every key of ns and returns the values it read.
-func injectNamespace(environ []string, ns string, keys []string, stderr io.Writer) ([]string, []string, error) {
+func injectNamespace(environ []string, ns string, keys []string, read envelopes, stderr io.Writer) ([]string, []string, error) {
 	if len(keys) == 0 {
 		fmt.Fprintf(stderr, "⚠ No credentials in namespace %q, running without injection\n", ns)
 	}
 
-	service := keyring.ServiceName(ns)
 	var secrets []string
 	for _, key := range keys {
-		value, err := getSecret(service, key)
+		value, err := read.read(ns, key)
 		if err != nil {
 			if errors.Is(err, keyring.ErrNotFound) {
 				fmt.Fprintf(stderr, "⚠ Skipping %s: not found in keyring\n", key)
@@ -213,7 +295,7 @@ func injectNamespace(environ []string, ns string, keys []string, stderr io.Write
 // one secret per variable resolved. Resolved values are not resolved again.
 // Each distinct reference is looked up once, including failed ones, and all
 // failures are reported before returning.
-func resolveReferences(environ []string, stderr io.Writer) ([]string, []string, error) {
+func resolveReferences(environ []string, read envelopes, stderr io.Writer) ([]string, []string, error) {
 	type lookup struct {
 		secret string
 		err    error
@@ -232,7 +314,7 @@ func resolveReferences(environ []string, stderr io.Writer) ([]string, []string, 
 		if !cached {
 			r, err := ref.Parse(value)
 			if err == nil {
-				res.secret, err = getSecret(keyring.ServiceName(r.Namespace), r.Key)
+				res.secret, err = read.read(r.Namespace, r.Key)
 			}
 			res.err = err
 			cache[value] = res

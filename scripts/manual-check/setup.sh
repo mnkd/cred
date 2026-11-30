@@ -9,7 +9,10 @@ ROOT="$(cd "$SRC/../.." && pwd)"
 KIT="${XDG_CACHE_HOME:-$HOME/.cache}/cred-manual-check"
 
 mkdir -p "$KIT"
-(cd "$ROOT" && go build -o "$KIT/cred-dev" . && go build -o "$KIT/mcpserver" ./scripts/manual-check/mcpserver)
+# cred links the Swift bridge, so it is built with make, not plain go build.
+# -o tidy skips `go mod tidy`, so the check does not change go.mod or go.sum,
+# and BINARY writes cred-dev here instead of into the checkout.
+(cd "$ROOT" && make -o tidy build BINARY="$KIT/cred-dev" >/dev/null && go build -o "$KIT/mcpserver" ./scripts/manual-check/mcpserver)
 echo "built $KIT/cred-dev and $KIT/mcpserver"
 
 # A dummy value, not a secret. References read the keychain directly, so

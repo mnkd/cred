@@ -2,7 +2,7 @@
 
 ## Problem
 
-ADR-008 decided to protect the values of a namespace with a Secure Enclave key that needs the user's presence, as an opt-in. ADR-009 decided to keep Go and call a small Swift library for the Apple APIs. This plan decides how to build it. The proof of concept is in `poc/secure-enclave/`, and its results in `docs/research/secure-enclave-poc.md`.
+ADR-008 decided to protect the values of a namespace with a Secure Enclave key that needs the user's presence, as an opt-in. ADR-009 decided to keep Go and call a small Swift library for the Apple APIs. This plan decides how to build it. The proof of concept was in `poc/secure-enclave/` until the second pull request, and its results are in `docs/research/secure-enclave-poc.md`.
 
 ## Behavior
 
@@ -11,10 +11,10 @@ ADR-008 decided to protect the values of a namespace with a Secure Enclave key t
 One command is added. Nothing else changes for namespaces that are not protected.
 
 - `cred namespace protect NAME`
-  - Creates the Secure Enclave key if there is none yet
+  - Creates the Secure Enclave key if there is none yet and no namespace holds protected values. If the key is gone while protected values exist, it fails instead, since a new key would hide that they cannot be recovered
   - Encrypts every value of the namespace and replaces its keychain item, then marks the namespace as protected in `config.yml`
-  - Shows no prompt: the values are read as they are today, and encryption needs only the public key
-  - Can be run again after an interruption; values that are already encrypted are skipped
+  - Asks once, with `protect namespace <NAME>`, to confirm the key before any value is encrypted with it (see "The Secure Enclave key"). Encryption itself needs only the public key
+  - Can be run again after an interruption; values that are already encrypted are skipped, after checking that they belong to the current key
 
 Protection is one way. There is no command to turn it off:
 
@@ -30,7 +30,7 @@ There is no `--protected` flag on `namespace create`; protecting an empty namesp
 | --- | --- |
 | `cred get` | Asks once, then prints the value as today |
 | `cred run` | Asks once for every protected value the invocation needs (see below) |
-| `cred set`, `cred import` | Encrypt the new value. No prompt |
+| `cred set`, `cred import` | Encrypt the new value, and say `(protected)` in their message. No prompt |
 | `cred delete`, `cred namespace delete` | Unchanged. No prompt |
 | `cred list`, `cred namespace list` | Show which namespaces are protected |
 | `cred doctor` | Checks the Secure Enclave and that the key can be read, without a prompt. Checks protected values for their format only, without decrypting |
@@ -52,7 +52,9 @@ Values decrypted this way are secrets for output masking (ADR-007), like values 
 
 - A value is protected if its keychain item holds an envelope (the value starts with `cred-se:v1:`). Decryption depends on this, not on `config.yml`
 - The mark in `config.yml` decides how new values are written
-- A namespace that already holds an envelope is treated as protected when writing, even if `config.yml` says otherwise. Editing `config.yml` alone must not make new values plaintext
+- A namespace that already holds an envelope is treated as protected when writing, even if `config.yml` says otherwise. Removing the mark from `config.yml` must not make new values plaintext
+  - Any envelope among the namespace's values counts, so a plaintext item added next to them changes nothing. A value that cannot be read is skipped
+  - Removing the namespace's keys from `config.yml` as well does make new values plaintext. go-keyring cannot list a service's items, so this is not covered
 
 ### Failures
 
@@ -65,6 +67,8 @@ cred never falls back to plaintext or to another key.
 | The key item is missing while envelopes exist | Error that says the key is gone, the protected values cannot be recovered, and how to register them again |
 | The key item exists but cannot be read | Error that says the key may have been replaced or access was denied. No fallback |
 | The key works without user presence | `set`, `import` and `protect` refuse to encrypt with it |
+| The key does not work after the user authenticated | `protect` refuses to encrypt with it: cred did not create it |
+| The key is not the one that encrypted the namespace's existing values | `set` and `import` refuse to store new values |
 | An envelope fails to decrypt, or has an unknown version or key ID | Error naming the key; the command is not started |
 
 ## Storage
@@ -73,8 +77,13 @@ cred never falls back to plaintext or to another key.
 
 - One P-256 key agreement key per user on the Mac
   - Access control: `.privateKeyUsage` and `.userPresence`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-- The key blob (`dataRepresentation`) and the public key are stored together with `SecItemAdd`, as a generic password with service `cred-se` and account `key`, in the file-based keychain with the default access list. Only cred can read it
+- The key blob (`dataRepresentation`) is stored with `SecItemAdd`, as a generic password with service `cred-se` and account `key`, in the file-based keychain with the default access list. Only cred can read it
+  - The public key is derived from the blob without a prompt, so it is not stored and cannot disagree with the blob
 - Before encrypting, cred checks that the key refuses to work without authentication (ECDH with a context whose `interactionNotAllowed` is set). A key that works is not cred's
+- That check alone does not show that the key needs the user: a key that someone else put in the item can also fail it and still be usable without the user, for example one unlocked by a password its creator knows. So cred checks the key where it starts to trust it and where it keeps using it:
+  - `namespace protect` authenticates the user once and runs a test ECDH with that authentication, comparing the result with one computed from the public key. A key that is not unlocked by the user's presence fails
+  - `set` and `import` show no prompt, so they compare the key's ID with the key ID of the namespace's existing envelopes instead. A key item replaced after `protect` is refused
+  - Not covered: a protected namespace with no value yet has no envelope to compare with, so a key replaced before its first `set` is not noticed
 
 ### Envelope
 
@@ -85,7 +94,8 @@ cred never falls back to plaintext or to another key.
   - `nonce`: 12 random bytes
   - `ct`: AES-256-GCM ciphertext followed by the tag
 - Key: HKDF-SHA256 of the ECDH shared secret with `salt`, info `cred secret v1`, 32 bytes
-- Additional authenticated data: `cred|v1|p256-ecdh-hkdf-sha256-aes256gcm|<kid>|<namespace>|<key>`
+- Additional authenticated data: `cred|v1|p256-ecdh-hkdf-sha256-aes256gcm|<len>:<kid>|<len>:<namespace>|<len>:<key>`, where `<len>` is the byte length of the field that follows
+  - The lengths keep names that contain `|` apart: without them, (`a|b`, `c`) and (`a`, `b|c`) would give the same data
 - The envelope is stored through go-keyring in the existing item (`cred:<namespace>`, account `<key>`)
 
 ## Code
@@ -93,7 +103,7 @@ cred never falls back to plaintext or to another key.
 ### Packages
 
 - `internal/enclave` (new) — the Swift bridge (ADR-009)
-  - `bridge.swift`: C functions for: availability, creating the key, the public key of a blob, the presence check, opening and closing an authenticated context, ECDH with that context, and storing, reading and deleting the key item with `SecItemAdd`
+  - `bridge.swift`: C functions for: availability, creating the key, the public key of a blob, the presence check, opening and closing an authenticated context, ECDH with that context, and adding and reading the key item with `SecItemAdd`. Nothing deletes the key item; `cred` has no command that needs it
   - `enclave.go`: cgo wrappers. Values cross as byte buffers, errors as strings
   - No cred logic
 - `internal/protect` (new) — pure Go, unit-tested
@@ -104,7 +114,7 @@ cred never falls back to plaintext or to another key.
     ```go
     type Enclave interface {
         Available() bool
-        CreateKey() (blob, pub []byte, err error)
+        CreateKey() (blob []byte, err error)
         PublicKey(blob []byte) ([]byte, error)
         RequiresPresence(blob []byte) bool
         Authenticate(reason string) (Session, error)
@@ -187,3 +197,4 @@ Dropping the `amd64` build is a separate pull request, after the first one.
 
 - Why a denied overwrite of the key item by another program made it unreadable for cred in the PoC. If it happens, the "cannot be read" error covers it
 - Moving protected values to another Mac
+- Restricting the key item to the login keychain. The item is looked up through the user's keychain search list, and a review raised that an item in another keychain, set up by another program, might be read without the keychain prompt the PoC saw. This was not tested. Restricting the lookup needs the deprecated `SecKeychain` API, so it is left out; the checks in "The Secure Enclave key" do not depend on where the item is

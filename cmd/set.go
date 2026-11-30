@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/mnkd/cred/internal/config"
-	"github.com/mnkd/cred/internal/keyring"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -31,6 +30,8 @@ Examples:
   cat token.txt | cred set GITHUB_TOKEN -           # From file via pipe
   cred set ANTHROPIC_API_KEY -n work                # Store in namespace`,
 	Args: cobra.RangeArgs(1, 2),
+	// An error here is about the value or the key, not about usage.
+	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		key := args[0]
 
@@ -70,10 +71,12 @@ Examples:
 		}
 
 		ns := cfg.ActiveNamespace(namespace)
-		service := keyring.ServiceName(ns)
 
-		// Store in keyring
-		if err := keyring.Set(service, key, value); err != nil {
+		w, err := newSecretWriter(cfg, ns)
+		if err != nil {
+			return err
+		}
+		if err := w.Set(key, value); err != nil {
 			return fmt.Errorf("failed to store in keyring: %w", err)
 		}
 
@@ -100,7 +103,13 @@ Examples:
 			return fmt.Errorf("failed to save config: %w", err)
 		}
 
-		fmt.Fprintf(os.Stderr, "✓ Stored %s in namespace %q\n", key, ns)
+		// Say when the value was encrypted, so a namespace that silently
+		// stopped being protected is noticed at the next write.
+		protected := ""
+		if w.Protected() {
+			protected = " (protected)"
+		}
+		fmt.Fprintf(os.Stderr, "✓ Stored %s in namespace %q%s\n", key, ns, protected)
 		return nil
 	},
 }

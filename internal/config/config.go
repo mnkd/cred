@@ -23,8 +23,12 @@ type Config struct {
 
 // Namespace groups credentials by project or environment.
 type Namespace struct {
-	Description string            `yaml:"description,omitempty"`
+	Description string             `yaml:"description,omitempty"`
 	Keys        map[string]KeyMeta `yaml:"keys"`
+	// Protected means new values are encrypted with the Secure Enclave key
+	// (ADR-008). Reading does not depend on it: a stored envelope is
+	// decrypted either way.
+	Protected bool `yaml:"protected,omitempty"`
 }
 
 // KeyMeta stores metadata about a credential (not the secret itself).

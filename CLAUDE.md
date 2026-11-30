@@ -15,12 +15,13 @@ Use the Makefile, not plain `go build` / `go test`: it builds the Swift bridge (
 ## Architecture
 
 - `cmd/` — cobra subcommands
-- `internal/enclave/` — Swift bridge for the Secure Enclave (ADR-009), built by `make swift`
+- `internal/enclave/` — Swift bridge for the Secure Enclave (ADR-009), built by `make swift`. No cred logic
+- `internal/protect/` — protected namespaces (ADR-008): the key, the envelope format, decryption with one prompt. Pure Go; tests use `protecttest` instead of the Secure Enclave
 - `internal/keyring/` — timeout wrapper for zalando/go-keyring
 - `internal/config/` — read/write ~/.config/cred/config.yml
 - `internal/env/` — .env file parser
 - `internal/mask/` — streaming replacement of secrets in `cred run` output
-- `scripts/manual-check/` — manual checks of `cred run` with MCP clients and Ctrl-C
+- `scripts/manual-check/` — manual checks of `cred run` with MCP clients, Ctrl-C, and protected namespaces
 
 ## Coding Rules
 
